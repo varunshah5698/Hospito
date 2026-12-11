@@ -1,26 +1,142 @@
 @import "tailwindcss";
 
+/* =====================================================================
+   Golden Hour design tokens
+   Derived from the WellBridge reference (see docs/design-reference.md).
+   ===================================================================== */
+@theme {
+  /* Brand */
+  --color-lavender: #d7c2fa;
+  --color-lavender-soft: #efe6fd;
+  --color-lavender-deep: #c3a4f5;
+  --color-plum: #35012b;
+  --color-plum-800: #47194a;
+  --color-plum-600: #583a50;
+  --color-plum-400: #8a6f86;
+  --color-orange: #e24b2f;
+  --color-orange-soft: #fdece8;
+  --color-orange-tint: #e56148;
+  --color-mint: #a5e6c1;
+
+  /* Surfaces */
+  --color-canvas: #faf7fe;
+  --color-surface: #ffffff;
+  --color-tile: #f5f5f5;
+  --color-hairline: rgba(53, 1, 43, 0.09);
+  --color-hairline-strong: rgba(53, 1, 43, 0.16);
+
+  /* Emergency categories (fixed hues, used consistently) */
+  --color-cat-cardiac: #ef482f;
+  --color-cat-stroke: #3da8cf;
+  --color-cat-trauma: #fd7025;
+  --color-cat-road: #68409e;
+  --color-cat-obstetric: #b46547;
+  --color-cat-general: #173637;
+
+  /* Readiness semantics */
+  --color-ready: #1f8a5b;
+  --color-ready-soft: #e4f6ec;
+  --color-limited: #b26a00;
+  --color-limited-soft: #fdf1dc;
+  --color-unavailable: #c0392b;
+  --color-unavailable-soft: #fdeae7;
+  --color-unknown: #6b6670;
+  --color-unknown-soft: #f0eef2;
+
+  /* Type */
+  --font-sans: var(--font-parkinsans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii */
+  --radius-card: 24px;
+  --radius-tile: 16px;
+  --radius-field: 14px;
+
+  /* Shadow */
+  --shadow-card: 0 1px 2px rgba(53, 1, 43, 0.04), 0 12px 32px -12px rgba(53, 1, 43, 0.18);
+  --shadow-raised: 0 2px 6px rgba(53, 1, 43, 0.06), 0 24px 48px -20px rgba(53, 1, 43, 0.28);
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: var(--color-canvas);
+  --foreground: var(--color-plum);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+* {
+  border-color: var(--color-hairline);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-plum);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
 }
+
+/* Tabular numerals everywhere numbers matter */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Type scale helpers */
+.text-display { font-size: 64px; line-height: 1.02; letter-spacing: -0.035em; font-weight: 600; }
+.text-h1 { font-size: 44px; line-height: 1.05; letter-spacing: -0.03em; font-weight: 600; }
+.text-h2 { font-size: 32px; line-height: 1.1; letter-spacing: -0.025em; font-weight: 600; }
+.text-h3 { font-size: 22px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; }
+.text-label { font-size: 12px; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; }
+.text-metric { font-size: 40px; line-height: 1; letter-spacing: -0.03em; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 768px) {
+  .text-display { font-size: 40px; }
+  .text-h1 { font-size: 32px; }
+  .text-h2 { font-size: 26px; }
+  .text-metric { font-size: 32px; }
+}
+
+/* Focus ring: visible, brand-consistent, never removed */
+:focus-visible {
+  outline: 2px solid var(--color-plum);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(53, 1, 43, 0.18); border-radius: 99px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* MapLibre overrides so the map matches the design system */
+.maplibregl-popup-content {
+  border-radius: 16px !important;
+  padding: 0 !important;
+  box-shadow: var(--shadow-raised) !important;
+  border: 1px solid var(--color-hairline) !important;
+  font-family: var(--font-sans) !important;
+}
+.maplibregl-popup-tip { display: none !important; }
+.maplibregl-ctrl-group {
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-card) !important;
+  border: 1px solid var(--color-hairline) !important;
+}
+
+/* Reduced motion: honour the OS setting everywhere */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Utility: hide scrollbar but keep scrolling */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
