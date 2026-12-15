@@ -15,7 +15,7 @@ export const metadata = { title: "Emergency tracking" };
 
 /**
  * Family tracking. The token is a bearer credential presented in the URL;
- * the SECURITY DEFINER function validates its hash, expiry and revocation and
+ * the familyView mutation validates its hash, expiry and revocation and
  * returns only minimum-necessary fields — no clinical detail, no identity.
  */
 export default async function TrackPage({ params }: { params: Promise<{ token: string }> }) {

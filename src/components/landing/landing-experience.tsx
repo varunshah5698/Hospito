@@ -75,7 +75,7 @@ const PRINCIPLES = [
   { icon: SearchX, title: "Unknown is not available", body: "A hospital with unreported capacity is never ranked as suitable." },
   { icon: UserCheck, title: "Human approval", body: "A dispatcher approves the destination and any significant route change." },
   { icon: EyeOff, title: "Minimum necessary data", body: "Patient identity is separated and visible only to those with an operational reason." },
-  { icon: Lock, title: "Database-side permissions", body: "Row-level security and audited functions enforce access, not frontend guards." },
+  { icon: Lock, title: "Server-side permissions", body: "Every Convex function checks roles and writes an audit trail — access is never left to frontend guards." },
   { icon: Tag, title: "Honest provenance", body: "Every capacity value carries a REAL / SIMULATED / MANUAL / UNKNOWN label." },
 ];
 
@@ -502,7 +502,7 @@ export function LandingExperience({ trafficAware = false }: { trafficAware?: boo
                   <div className="flex items-center gap-2 bg-white px-5 py-4 sm:col-span-2">
                     <Lock className="size-3.5 shrink-0 text-[var(--color-plum-600)]" />
                     <p className="text-[11px] leading-relaxed text-[var(--color-plum-600)]">
-                      Enforced in Postgres with row-level security on every table.
+                      Enforced inside every Convex function with role checks and audit logs.
                     </p>
                   </div>
                 </div>

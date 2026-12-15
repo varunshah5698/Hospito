@@ -535,7 +535,7 @@ function LoginExperienceInner() {
         </div>
 
         <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-hairline)] px-5 py-4 text-[10px] text-[var(--color-plum-400)] sm:px-9 lg:px-12">
-          <span>Row-level security on every table · audited updates</span>
+          <span>Role-based access on every function · audited updates</span>
           <span className="font-mono">v1.0 · Mumbai</span>
         </footer>
       </section>
