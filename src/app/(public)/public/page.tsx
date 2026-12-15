@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 export const instant = false;
 
 export const metadata = {
-  title: "Public network view · Golden Hour",
+  title: "Public network view · Hospito",
   description:
     "A read-only dashboard of Mumbai's emergency-response network: hospital readiness, dispatch activity, road incidents and family case tracking.",
 };
@@ -456,7 +456,7 @@ export default async function PublicNetworkPage() {
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-4 text-[10.5px] text-[var(--color-plum-400)]">
-          <p>Golden Hour · Mumbai emergency network · public read-only dashboard</p>
+          <p>Hospito · Mumbai emergency network · public read-only dashboard</p>
           <p>Demonstration snapshot · simulated capacity · not a clinical decision-support device</p>
         </footer>
       </div>

@@ -43,7 +43,7 @@ export function AnalyticsWorkspace({
 
   function exportReport() {
     const lines: string[] = [];
-    lines.push("# Golden Hour — analytics export");
+    lines.push("# Hospito — analytics export");
     lines.push(`# Reporting period: ${from} to ${to} (IST)`);
     lines.push(`# Filters: category=${category}, ward=${ward}, hospital=${hospitalId}, status=${status}`);
     lines.push("# Data provenance: hospital capacity is SIMULATED; case records are SIMULATED; geography is REAL (OpenStreetMap).");
@@ -73,7 +73,7 @@ export function AnalyticsWorkspace({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `golden-hour-analytics-${from}-to-${to}.csv`;
+    a.download = `hospito-analytics-${from}-to-${to}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

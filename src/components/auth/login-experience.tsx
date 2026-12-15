@@ -469,7 +469,7 @@ function LoginExperienceInner() {
               <Siren className="size-4" strokeWidth={2.2} />
             </span>
             <span>
-              <span className="block text-[14px] font-semibold leading-tight tracking-[-0.01em] text-white">Golden Hour</span>
+              <span className="block text-[14px] font-semibold leading-tight tracking-[-0.01em] text-white">Hospito</span>
               <span className="block text-[10.5px] text-white/55">Mumbai emergency network</span>
             </span>
           </Link>

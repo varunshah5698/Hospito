@@ -91,7 +91,7 @@ export function AppShell({
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold leading-tight text-[var(--color-plum)]">Golden Hour</p>
+              <p className="truncate text-[14px] font-semibold leading-tight text-[var(--color-plum)]">Hospito</p>
               <p className="truncate text-[11px] text-[var(--color-plum-400)]">Mumbai network</p>
             </div>
           )}

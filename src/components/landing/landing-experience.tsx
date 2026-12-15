@@ -123,7 +123,7 @@ export function LandingExperience({ trafficAware = false }: { trafficAware?: boo
             <span className="grid size-8 place-items-center rounded-xl bg-[var(--color-plum)] text-white">
               <Siren className="size-4" strokeWidth={2.2} />
             </span>
-            <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-plum)]">Golden Hour</span>
+            <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-plum)]">Hospito</span>
           </Link>
           <div className="ml-4 hidden items-center gap-5 lg:flex">
             {[
@@ -553,7 +553,7 @@ export function LandingExperience({ trafficAware = false }: { trafficAware?: boo
               <span className="grid size-7 place-items-center rounded-lg bg-[var(--color-plum)] text-white">
                 <Siren className="size-3.5" strokeWidth={2.2} />
               </span>
-              <span className="text-[13px] font-semibold text-[var(--color-plum)]">Golden Hour · Mumbai</span>
+              <span className="text-[13px] font-semibold text-[var(--color-plum)]">Hospito · Mumbai</span>
             </div>
             <p className="mt-1.5 pl-9 font-mono text-[10px] tracking-[0.06em] text-[var(--color-plum-600)]">
               19.0760° N · 72.8777° E

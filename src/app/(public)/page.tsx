@@ -1,7 +1,7 @@
 import { LandingExperience } from "@/components/landing/landing-experience";
 
 export const metadata = {
-  title: "Golden Hour · The right hospital, the fastest way",
+  title: "Hospito · The right hospital, the fastest way",
   description:
     "An intelligent emergency-response network for Mumbai that matches ambulances to hospitals that can actually treat the patient right now.",
 };

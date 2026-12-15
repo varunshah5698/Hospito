@@ -40,7 +40,7 @@ export function PublicShell({ children, live }: { children: React.ReactNode; liv
           </span>
           <span className="min-w-0">
             <span className="block truncate text-[13.5px] font-semibold leading-tight tracking-[-0.01em] text-[var(--color-plum)]">
-              Golden Hour
+              Hospito
             </span>
             <span className="block truncate text-[10.5px] text-[var(--color-plum-400)]">Mumbai emergency network</span>
           </span>

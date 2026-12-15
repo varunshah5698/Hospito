@@ -77,7 +77,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
             <Siren className="size-4.5" strokeWidth={2.2} />
           </div>
           <div>
-            <p className="text-[14px] font-semibold leading-tight text-[var(--color-plum)]">Golden Hour</p>
+            <p className="text-[14px] font-semibold leading-tight text-[var(--color-plum)]">Hospito</p>
             <p className="text-[11px] text-[var(--color-plum-400)]">Emergency tracking</p>
           </div>
         </div>
@@ -172,7 +172,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
         </Card>
 
         <p className="text-center text-[10.5px] text-[var(--color-plum-400)]">
-          <Link href="/" className="underline underline-offset-2">About Golden Hour</Link>
+          <Link href="/" className="underline underline-offset-2">About Hospito</Link>
         </p>
       </div>
     </main>

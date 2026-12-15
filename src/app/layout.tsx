@@ -16,12 +16,12 @@ const parkinsans = Parkinsans({
 export const instant = false;
 
 export const metadata: Metadata = {  title: {
-    default: "Golden Hour · Mumbai Emergency Response Network",
-    template: "%s · Golden Hour",
+    default: "Hospito · Mumbai Emergency Response Network",
+    template: "%s · Hospito",
   },
   description:
     "An emergency-response network that matches ambulances to hospitals that can actually treat the patient right now, and pre-alerts the receiving team before arrival.",
-  applicationName: "Golden Hour",
+  applicationName: "Hospito",
 };
 
 export const viewport: Viewport = {

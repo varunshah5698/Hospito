@@ -1,4 +1,4 @@
-# Golden Hour — Mumbai emergency routing & hospital readiness
+# Hospito — Mumbai emergency routing & hospital readiness
 
 An emergency-response network that matches an ambulance to a hospital that can
 **actually treat the patient right now**, routes it there, and pre-alerts the
@@ -282,6 +282,46 @@ docs/
   evidence/              verification artifacts
 scripts/                 seed generation, demo password rotation
 ```
+
+---
+
+## Deployment
+
+- **CI** (`.github/workflows/ci.yml`) runs on pushes and pull requests: build,
+  typecheck, lint and unit tests.
+- **Production deploy** (`.github/workflows/deploy.yml`) runs on `main` and
+  deploys the Convex functions and the Next.js app to Vercel when the repository
+  secrets below are configured. Unset secrets are skipped with a notice.
+
+| GitHub secret | Used for |
+|---|---|
+| `CONVEX_DEPLOY_KEY` | `npx convex deploy` (use a **production** deploy key) |
+| `VERCEL_TOKEN` | Vercel CLI authentication |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Target Vercel project |
+
+Vercel project environment variables:
+
+```bash
+NEXT_PUBLIC_CONVEX_URL=https://rare-weasel-688.convex.cloud
+NEXT_PUBLIC_CONVEX_SITE_URL=https://rare-weasel-688.convex.site
+# optional
+TOMTOM_API_KEY=
+NEXT_PUBLIC_DEMO_PASSWORD=
+```
+
+Also set `SITE_URL` on the Convex production deployment to the deployed origin:
+
+```bash
+npx convex env set SITE_URL https://your-app.vercel.app --prod
+```
+
+The product is named **Hospito**. The Convex project slug (`golden-hour`), the
+deployment name (`rare-weasel-688`) and the seeded demo emails
+(`@goldenhour.demo`) keep their original identifiers so existing data and logins
+continue to work.
+
+Secrets never live in the repository: `.env.local` is gitignored and only
+`.env.example` (placeholders) is committed.
 
 ---
 

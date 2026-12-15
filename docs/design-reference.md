@@ -57,7 +57,7 @@ Scale used in this product:
 - Buttons: primary = plum fill, white text, pill; secondary = white fill, plum text, plum hairline border.
 - Navigation: white pill bar floating over the hero, plum wordmark, pill CTA on the right.
 
-## How it maps onto Golden Hour
+## How it maps onto Hospito
 
 The reference is a *consumer healthcare* system, so it is adapted rather than copied:
 
