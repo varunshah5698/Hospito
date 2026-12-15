@@ -2,19 +2,19 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Ambulance, MapPin, Radio, Search, Signal, SignalZero, Wrench } from "lucide-react";
-import { Badge, Card, CardHeader, EmptyState, Input, StatusPill } from "@/components/ui";
+import { Ambulance, MapPin, Search, Signal, SignalZero } from "lucide-react";
+import { Badge, Card, EmptyState, Input, StatusPill } from "@/components/ui";
 import { EmergencyMap, type MapMarker } from "@/components/maps/emergency-map";
 import { AMBULANCE_STATUS_META, VEHICLE_CATEGORY_LABEL } from "@/lib/domain";
 import { cn, relativeTime } from "@/lib/utils";
 import type { FleetVehicle } from "@/lib/data/fleet";
 
-const STATUS_FILTERS = ["all", "available", "committed", "out_of_service", "offline"] as const;
+type StatusFilter = "all" | "available" | "committed" | "out_of_service" | "offline";
 
 export function FleetBoard({ fleet, nowIso }: { fleet: FleetVehicle[]; nowIso: string }) {
   const now = new Date(nowIso).getTime();
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<(typeof STATUS_FILTERS)[number]>("all");
+  const [filter, setFilter] = useState<StatusFilter>("all");
   const [selected, setSelected] = useState<string | null>(null);
 
   const counts = useMemo(() => {

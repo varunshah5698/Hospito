@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { useAuthActions } from "@convex-dev/auth/react";
 import {
   Activity, Ambulance, Bell, Building2, ChevronLeft, ClipboardList, Gauge,
-  LayoutDashboard, LogOut, Menu, Radio, Route, ShieldCheck, Siren, Users, X,
+  LayoutDashboard, LogOut, Menu, Radio, Route, ShieldCheck, Siren, X,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
 import type { AppRole } from "@/lib/auth";
@@ -62,8 +63,15 @@ export function AppShell({
   pendingCount?: number;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { signOut } = useAuthActions();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  async function handleSignOut() {
+    await signOut();
+    router.replace("/login");
+  }
 
   const roleLabel = (user.primaryRole ?? "member").replace(/_/g, " ");
 
@@ -167,18 +175,16 @@ export function AppShell({
               <Badge fg="#8a4b00" bg="#fdf1dc">Demo account</Badge>
             </div>
           )}
-          <form action="/auth/signout" method="post" className="mt-2">
-            <button
-              type="submit"
-              className={cn(
-                "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-[var(--color-plum-600)] hover:bg-[var(--color-lavender-soft)]",
-                collapsed && "justify-center",
-              )}
-            >
-              <LogOut className="size-4" />
-              {!collapsed && "Sign out"}
-            </button>
-          </form>
+          <button
+            onClick={handleSignOut}
+            className={cn(
+              "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-[var(--color-plum-600)] hover:bg-[var(--color-lavender-soft)]",
+              collapsed && "justify-center",
+            )}
+          >
+            <LogOut className="size-4" />
+            {!collapsed && "Sign out"}
+          </button>
         </div>
       </aside>
 

@@ -7,5 +7,5 @@ export const metadata = {
 };
 
 export default function HomePage() {
-  return <LandingExperience />;
+  return <LandingExperience trafficAware={Boolean(process.env.TOMTOM_API_KEY)} />;
 }

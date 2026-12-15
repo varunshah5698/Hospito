@@ -4,14 +4,16 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Activity, AlertTriangle, BedDouble, Building2, Check, Clock, History, Stethoscope, Wrench, X,
+  Activity, AlertTriangle, BedDouble, Building2, Check, Clock, History, Stethoscope, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Label, Select, StatusPill } from "@/components/ui";
 import { EmergencyMap } from "@/components/maps/emergency-map";
 import { categoryMeta, PROVENANCE_META, READINESS_META } from "@/lib/domain";
 import { clockTime, cn, relativeTime } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { useMutation } from "convex/react";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { HospitalProfile } from "@/lib/data/hospitals";
 
 const STATUS_OPTIONS = {
@@ -23,11 +25,13 @@ const STATUS_OPTIONS = {
 
 export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
   const router = useRouter();
+  const updateResource = useMutation(api.hospitalOps.updateResource);
+  const updateStatus = useMutation(api.hospitalOps.updateStatus);
+  const updateReceivingStatus = useMutation(api.hospitalOps.updateReceivingStatus);
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<"overview" | "capacity" | "incoming" | "history">("overview");
   const [editKey, setEditKey] = useState<string | null>(null);
-  const [editValue, setEditValue] = useState<string>("");
   const [editMin, setEditMin] = useState<string>("");
   const [editTotal, setEditTotal] = useState<string>("");
   const [reason, setReason] = useState("");
@@ -37,78 +41,60 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
 
   async function saveResource(key: string, available: string, total: string) {
     setBusy(key);
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("hospital_resources")
-      .update({
-        available_count: available === "" ? null : Number(available),
-        total_count: total === "" ? null : Number(total),
-        provenance: "manual",
-        verified: true,
-        reported_by: (await supabase.auth.getUser()).data.user?.id ?? null,
-        reported_at: new Date().toISOString(),
-      })
-      .eq("hospital_id", h.id)
-      .eq("resource_key", key);
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await updateResource({
+        hospitalId: h.id as Id<"hospitals">,
+        resourceKey: key,
+        availableCount: available === "" ? null : Number(available),
+        totalCount: total === "" ? null : Number(total),
+      });
+      toast.success("Bed availability updated", { description: "Recorded with your name and the previous value." });
+      setEditKey(null);
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update the bed count.");
+    } finally {
+      setBusy(null);
     }
-    toast.success("Bed availability updated", { description: "Recorded with your name and the previous value." });
-    setEditKey(null);
-    startTransition(() => router.refresh());
   }
 
   async function saveStatus(key: string, kind: keyof typeof STATUS_OPTIONS, status: string) {
     setBusy(key);
-    const supabase = createClient();
-    const table =
-      kind === "specialist" ? "hospital_specialists" : kind === "equipment" ? "hospital_equipment" : "hospital_capabilities";
-    const col = kind === "specialist" ? "specialty_key" : kind === "equipment" ? "equipment_key" : "capability_key";
-    const { error } = await supabase
-      .from(table)
-      .update({
+    try {
+      await updateStatus({
+        hospitalId: h.id as Id<"hospitals">,
+        kind: kind === "specialist" ? "specialist" : kind === "equipment" ? "equipment" : "capability",
+        key,
         status,
-        provenance: "manual",
-        verified: true,
-        reported_by: (await supabase.auth.getUser()).data.user?.id ?? null,
-        reported_at: new Date().toISOString(),
-        note: reason || null,
-      })
-      .eq("hospital_id", h.id)
-      .eq(col, key);
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+        note: reason || undefined,
+      });
+      toast.success("Readiness updated");
+      setEditKey(null);
+      setReason("");
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update readiness.");
+    } finally {
+      setBusy(null);
     }
-    toast.success("Readiness updated");
-    setEditKey(null);
-    setReason("");
-    startTransition(() => router.refresh());
   }
 
   async function setReceiving(status: string) {
     setBusy("receiving");
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("hospitals")
-      .update({
-        receiving_status: status,
-        receiving_status_provenance: "manual",
-        receiving_status_updated_at: new Date().toISOString(),
-        receiving_status_note: reason || null,
-      })
-      .eq("id", h.id);
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await updateReceivingStatus({
+        hospitalId: h.id as Id<"hospitals">,
+        status,
+        note: reason || undefined,
+      });
+      toast.success(`Receiving status set to ${status}`);
+      setReason("");
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update receiving status.");
+    } finally {
+      setBusy(null);
     }
-    toast.success(`Receiving status set to ${status}`);
-    setReason("");
-    startTransition(() => router.refresh());
   }
 
   return (

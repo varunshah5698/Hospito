@@ -11,10 +11,10 @@ model.
 ## Pipeline
 
 ```
-requirements ──► candidate discovery (PostGIS radius)
+requirements ──► candidate discovery (haversine radius)
                         │
                         ▼
-              hard eligibility (SQL, per requirement)
+              hard eligibility (Convex, per requirement)
                         │
         ┌───────────────┴───────────────┐
         ▼                               ▼
@@ -46,7 +46,7 @@ clinician, not a clinical protocol.
 `st_dwithin(hospital.location, case.incident_location, radius)` with a GiST index,
 default radius 12 km, ordered by distance, capped at 12 candidates.
 
-## Step 3 — Hard eligibility (`hospital_readiness`)
+## Step 3 — Hard eligibility (`hospitalReadiness`)
 
 For each requirement, the engine reads the hospital's current value and classifies:
 

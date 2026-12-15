@@ -8,7 +8,8 @@ import { toast } from "sonner";
 import { Badge, Button, Card, CardHeader, EmptyState, StatusPill, Textarea } from "@/components/ui";
 import { categoryMeta, PRE_ALERT_STATUS_META } from "@/lib/domain";
 import { clockTime, cn, relativeTime } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { useMutation } from "convex/react";
+import { api } from "@convex/_generated/api";
 import type { PreAlertInboxRow } from "@/lib/data/fleet";
 
 const FILTERS = ["pending", "active", "closed", "all"] as const;
@@ -23,6 +24,7 @@ export function PreAlertInbox({
   nowIso: string;
 }) {
   const router = useRouter();
+  const ackPreAlert = useMutation(api.lifecycle.ackPreAlert);
   const [pending, startTransition] = useTransition();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("pending");
   const [selected, setSelected] = useState<string | null>(rows[0]?.id ?? null);
@@ -45,21 +47,21 @@ export function PreAlertInbox({
   async function respond(response: string) {
     if (!sel) return;
     setBusy(response);
-    const supabase = createClient();
-    const { error } = await supabase.rpc("ack_pre_alert", {
-      p_pre_alert: sel.id,
-      p_response: response,
-      p_note: note || null,
-      p_missing: [],
-    });
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await ackPreAlert({
+        preAlertId: sel.id as never,
+        response,
+        note: note || undefined,
+        missing: [],
+      });
+      toast.success(`Pre-alert ${response.replace("_", " ")}`);
+      setNote("");
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update the pre-alert.");
+    } finally {
+      setBusy(null);
     }
-    toast.success(`Pre-alert ${response.replace("_", " ")}`);
-    setNote("");
-    startTransition(() => router.refresh());
   }
 
   const pendingCount = rows.filter((r) => ["SENT", "DELIVERED", "ACKNOWLEDGED"].includes(r.status)).length;

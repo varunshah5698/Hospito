@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Clock, Hospital, MapPin, Siren } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import { publicMutation } from "@/lib/convex/server";
 import { CASE_STATUS_LABEL, categoryMeta, type CaseStatus } from "@/lib/domain";
 import { clockTime } from "@/lib/utils";
 import { Card } from "@/components/ui";
@@ -19,8 +20,7 @@ export const metadata = { title: "Emergency tracking" };
  */
 export default async function TrackPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const supabase = await createClient();
-  const { data } = await supabase.rpc("family_case_view", { p_token: token });
+  const data = await publicMutation(api.lifecycle.familyView, { token });
 
   const view = data as
     | {

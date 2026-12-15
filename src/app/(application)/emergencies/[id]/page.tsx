@@ -9,7 +9,9 @@ import {
 import { matchHospitals } from "@/lib/matching";
 import { CaseWorkspace } from "@/components/emergency/case-workspace";
 import { Skeleton } from "@/components/ui";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import { serverQuery } from "@/lib/convex/server";
 
 
 // Authenticated, per-request screen: blocking is correct here.
@@ -47,13 +49,9 @@ async function CaseBody({ caseId }: { caseId: string }) {
   // Hospital name for the pre-alert panel
   let hospitalName: string | null = null;
   if (detail.destinationHospitalId) {
-    const supabase = await createClient();
-    const { data } = await supabase
-      .from("hospitals")
-      .select("name")
-      .eq("id", detail.destinationHospitalId)
-      .maybeSingle();
-    hospitalName = data?.name ?? null;
+    hospitalName = await serverQuery(api.cases.destinationName, {
+      hospitalId: detail.destinationHospitalId as Id<"hospitals">,
+    });
   }
 
   return (

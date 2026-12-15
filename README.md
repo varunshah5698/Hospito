@@ -22,12 +22,15 @@ This matters more than any feature, so it is stated first and shown on every scr
 | Named localities (224) | **REAL** | OpenStreetMap |
 | Arterial corridors (WEH, EEH, LBS, JVLR, Sion-Panvel, SCLR, Andheri-Kurla) | **REAL** | OpenStreetMap |
 | Road routing and ETAs | **REAL** | OSRM public server (road network, **not** traffic-aware) |
-| Address search | **REAL** | Nominatim, rate-limited |
+| Address search | **REAL** | TomTom Geocoding + Places when configured, Nominatim fallback |
 | Basemap tiles | **REAL** | OpenFreeMap (OpenStreetMap data) |
 | Hospital capacity, beds, specialists, equipment | **SIMULATED** | Deterministic seed, labelled `simulated` |
 | Ambulance positions and crews | **SIMULATED** | Seeded at real Mumbai landmarks |
 | Historical case records | **SIMULATED** | Seeded for analytics |
-| Live traffic | **NOT CONFIGURED** | No provider; the UI says so |
+| Live traffic | **REAL when configured** | TomTom Routing API (`traffic=true`); without a key, no provider and the UI says so |
+| Live traffic incidents | **REAL when configured** | TomTom Traffic API, Mumbai bounding box |
+| Traffic-flow overlay | **REAL when configured** | TomTom traffic-flow tiles, server-proxied |
+| 15-minute reachable area | **REAL when configured** | TomTom Reachable Range API, live traffic |
 | SMS / email delivery | **NOT CONFIGURED** | In-app notifications only |
 
 No real hospital's capacity is asserted anywhere. Every capacity row carries
@@ -39,9 +42,9 @@ No real hospital's capacity is asserted anywhere. Every capacity row carries
 
 - **Next.js 16** (App Router, Cache Components, Turbopack) · React 19 · TypeScript
 - **Tailwind CSS 4** with a token system derived from the design reference
-- **Supabase**: Postgres 17, PostGIS, Auth, Realtime, RLS
+- **Convex**: reactive database, typed queries/mutations, password auth
 - **MapLibre GL JS** + OpenFreeMap tiles
-- **OSRM** for road routing, **Nominatim** for geocoding
+- **OSRM** for road routing, **TomTom** when configured, **Nominatim** fallback for geocoding
 - **Recharts** for analytics, **MapLibre** for maps
 - **three.js / React Three Fiber / drei** for the landing scene
 - **Zustand / TanStack Query** available; server components carry most state
@@ -53,52 +56,85 @@ No real hospital's capacity is asserted anywhere. Every capacity row carries
 
 ```bash
 npm install
-cp .env.example .env.local     # fill in your Supabase project values
-npm run dev                    # http://localhost:3000
+npx convex dev --once        # link + deploy to the dev deployment
+cp .env.example .env.local   # or keep the values `convex dev` wrote
+npm run dev                  # http://localhost:3000
 ```
 
 ### Environment
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<publishable key>
+CONVEX_DEPLOYMENT=dev:rare-weasel-688
+NEXT_PUBLIC_CONVEX_URL=https://rare-weasel-688.convex.cloud
+NEXT_PUBLIC_CONVEX_SITE_URL=https://rare-weasel-688.convex.site
+
+# Optional: demo password prefill on /login (never commit a real secret)
+NEXT_PUBLIC_DEMO_PASSWORD=
 # Optional: override the routing provider
 OSRM_BASE_URL=https://router.project-osrm.org
+# Optional: live traffic-aware ETAs (free key at https://developer.tomtom.com/)
+TOMTOM_API_KEY=<your-key>
 ```
+
+With `TOMTOM_API_KEY` set, the key stays server-side and enables:
+
+- **Matrix Routing v2** — one live-traffic matrix call per match; route geometry
+  is fetched only for the recommended hospital (12 calls become 2)
+- **Routing API** — traffic-aware route geometry and fallback ETAs
+- **Traffic incidents** — real incidents merged into Routes & hazards
+- **Traffic flow** — congestion tiles proxied through `/api/traffic/flow`
+- **Reachable Range** — 15-minute drive area drawn on the case map
+- **Search + Places + Reverse Geocoding** — address search, landmark/POI search
+  (e.g. "Hindmata Cinema"), and addresses for dropped pins (Nominatim fallback)
+
+Without it, OSRM road-network routing is used and labelled as not traffic-aware.
 
 Never put a service-role key in `NEXT_PUBLIC_*` or in client code. The app only
 ever uses the publishable key; all authorisation is enforced in the database.
 
 ### Database
 
-Migrations live in `supabase/migrations/` and are applied in order:
+Convex is the backend. `convex/schema.ts` defines the tables and indexes;
+`convex/*.ts` holds typed queries and mutations. Authorization is enforced inside
+every function (`convex/lib/authz.ts`), never in the client.
 
-1. `foundation` — extensions, enums, identity, roles, helper functions
-2. `reference_and_hospitals` — wards, localities, corridors, hospitals, capabilities
-3. `fleet_and_emergencies` — ambulances, cases, requirements, vitals, events, state machine
-4. `coordination_and_ops` — routing, hazards, pre-alerts, handoff, notifications, audit
-5. `rls` — row-level security on every table
-6. `engine_readiness_matching` — readiness engine, matching, lifecycle RPCs
-7. Fixes applied during verification (transitions, PostGIS schema, defensive casts)
+- `convex/auth.ts` — Convex Auth (username + password; the "username" is the
+  demo email address)
+- `convex/lifecycle.ts` — case creation, transitions, destination approval,
+  ambulance assignment, pre-alerts, handoff, family links
+- `convex/lib/readiness.ts` — readiness engine (unknown is never available)
+- `convex/matching.ts` — candidate discovery and hard eligibility
+- `convex/seed.ts` — reference geography, capacity, fleet, demo users, history
 
-Seed data lives in `supabase/seed/`:
+Seed data comes from the OSM extracts and the generated SQL under
+`supabase/seed/` (kept as source material). One command seeds the deployment:
 
-- `01a_wards.sql`, `01b_localities.sql`, `01c_corridors.sql`, `01d_hospitals.sql` — real geography
-- `02_catalog.sql` — capability catalog, requirement templates, integrations
-- `03_simulated_capacity.sql` — simulated capacity + the teaching scenario
-- `04_demo_users.sql` — demo accounts and role wiring
-- `05_fleet.sql` — 18 ambulances, crews
-- `06_history.sql` — 140 historical cases for analytics
+```bash
+npx convex run seed:run '{"demoPassword":"<at-least-8-chars>"}'
+```
+
+It is idempotent: reference data, capacity, fleet and demo accounts are skipped
+when already present. The demo emails are `admin@`, `dispatcher@`,
+`hospital.admin@`, `hospital.team@` and `crew@goldenhour.demo`.
 
 ### Demo accounts
 
-Five accounts are seeded. **Passwords are not stored in the repository.** Set them once:
+Five accounts are seeded. **Passwords are not stored in the repository.** Pass one
+when seeding:
 
 ```bash
-SUPABASE_DB_URL="postgresql://postgres:...@db.<ref>.supabase.co:5432/postgres" \
-DEMO_PASSWORD="a-strong-password" \
-node scripts/seed-demo-users.mjs
+npx convex run seed:run '{"demoPassword":"a-strong-password"}'
 ```
+
+To prefill the demo sign-in on `/login` — including the admin and hospital forms —
+set the same password in the app environment:
+
+```bash
+NEXT_PUBLIC_DEMO_PASSWORD="a-strong-password"
+```
+
+This value is delivered to the browser, so use it only in demonstration builds.
+Without it, the demo buttons fill the email and ask for the password that was issued.
 
 | Account | Role | Lands on |
 |---|---|---|
@@ -108,17 +144,17 @@ node scripts/seed-demo-users.mjs
 | `crew@goldenhour.demo` | Ambulance crew | My assignment |
 | `admin@goldenhour.demo` | Super admin | Administration |
 
-Roles are read from `user_roles` in the database. A user can never choose their
-own role, and no role is trusted from the client.
+Roles are read from `userRoles` by the Convex functions. A user can never choose
+their own role, and no role is trusted from the client.
 
 ---
 
 ## The matching engine
 
-`hospital_readiness(hospital, requirements)` and `match_hospitals(case, radius)`
-in Postgres, plus `src/lib/matching.ts` for routing and ranking.
+`hospitalReadiness()` and `matching.candidates()` in Convex, plus
+`src/lib/matching.ts` for routing and ranking.
 
-**Hard eligibility** (decided in SQL, per requirement):
+**Hard eligibility** (decided server-side, per requirement):
 
 - Each requirement is `essential` or `desirable`.
 - A hospital fails if an essential requirement is `not_met`.
@@ -163,16 +199,16 @@ writes an `emergency_case_events` row with the actor and timestamp.
 
 ## Security model
 
-- **RLS on every table.** Policies use `SECURITY DEFINER` helpers
-  (`has_role`, `is_dispatch`, `can_view_case`, `can_view_patient_identity`,
-  `my_hospital_ids`, `my_ambulance_ids`).
-- **Patient identity is separated** into `emergency_patient_identity`, visible only
+- **Authorization lives inside Convex functions.** Every query and mutation
+  re-reads the signed-in user, their roles and hospital/ambulance links from the
+  database (`convex/lib/authz.ts`). The client cannot assert a role.
+- **Patient identity is separated** into `emergencyPatientIdentity`, visible only
   to dispatch, the assigned crew, and the receiving hospital *after* it accepts.
 - **Family access** uses a bearer token whose SHA-256 hash is stored; the
-  `family_case_view()` function validates expiry and revocation and returns only
+  `familyView` mutation validates expiry and revocation and returns only
   journey status — no clinical detail, no identity.
-- **Mutating RPCs are `SECURITY DEFINER` and call `assert_dispatch()` /
-  `assert_staff()` themselves**, because definer functions bypass RLS.
+- **Mutating functions call `requireDispatch()` / `requireStaff()` and their own
+  hospital-or-crew checks**, so a forged call is rejected server-side.
 - **Audit log** records actor, action, entity, before/after for administrative and
   clinical changes.
 
@@ -186,8 +222,9 @@ auditable access.
 
 - **No live hospital integration.** Capacity is simulated. A real deployment needs
   per-hospital feeds or a manual confirmation workflow (the manual path exists).
-- **No live traffic.** ETAs are road-network estimates. The UI labels them as such
-  and never invents congestion values.
+- **Live traffic is optional.** With `TOMTOM_API_KEY`, ETAs are traffic-aware.
+  Without it, ETAs are OSRM road-network estimates. The UI never invents
+  congestion values either way.
 - **No SMS/email.** Notifications are in-app; delivery logs record `not_configured`
   for external channels.
 - **Requirement templates are unvalidated.** They are marked
@@ -224,15 +261,22 @@ src/
     crew/                mobile crew console
     maps/                MapLibre wrapper
   lib/
-    supabase/            browser, server, proxy clients
-    data/                server-side data access per module
+    convex/server.ts      server-side query/mutation helpers
+    data/                 server-side data access per module
     matching.ts          routing + ranking
     routing.ts           OSRM provider abstraction
     domain.ts            enums, labels, colours
     auth.ts              session + role helpers
+convex/
+  schema.ts              tables + indexes
+  auth.ts                Convex Auth (username + password)
+  lifecycle.ts           case lifecycle, pre-alerts, handoff, family links
+  lib/                   authorization, readiness, geo, audit
+  seed.ts                reference, capacity, fleet, demo users, history
+  seed/reference.json    generated OSM reference data
 supabase/
-  migrations/            ordered SQL
-  seed/                  reference, catalog, simulated, demo, fleet, history
+  migrations/            original SQL source (reference only)
+  seed/                  generated SQL source (reference only)
 docs/
   design-reference.md    extracted design system
   evidence/              verification artifacts
@@ -244,10 +288,13 @@ scripts/                 seed generation, demo password rotation
 ## Verification
 
 ```bash
-npx tsc --noEmit     # clean
-npm run build        # production build passes
+npx convex dev --once   # deploy functions to the linked dev deployment
+npx tsc --noEmit        # clean
+npm run lint            # clean (generated Convex files excluded)
+npm run build           # production build passes
 ```
 
-End-to-end results are recorded in `docs/evidence/workflow-proof.md`:
-the cardiac happy path and the hospital-rejection path both complete against the
-live database, and unauthorised RPC calls are rejected.
+End-to-end verification was run against the Convex dev deployment: dispatcher,
+hospital and crew sign-in; emergency creation; destination approval; ambulance
+assignment and crew acceptance; pre-alert acknowledgement; capacity edits; and
+the public family tracking link.

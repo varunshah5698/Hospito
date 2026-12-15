@@ -18,9 +18,8 @@ async function GuardedDashboard() {
   if (!user) redirect("/login");
   if (!canDispatch(user.roles)) redirect("/crew");
 
-  // The clock is read here, inside the Suspense boundary, and handed down.
-  const data = await getDashboardData(Date.now());
-  return <CommandCenter data={data} />;
+  const data = await getDashboardData();
+  return <CommandCenter data={data} trafficAware={Boolean(process.env.TOMTOM_API_KEY)} />;
 }
 
 export default function DashboardPage() {

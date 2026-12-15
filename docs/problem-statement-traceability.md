@@ -40,14 +40,14 @@ Typography identified as **Parkinsans** by overlay against the reference crop
 | Framer Motion | Installed; transitions handled with CSS where lighter |
 | GSAP + ScrollTrigger | Scroll story implemented with a progress-driven R3F camera (equivalent effect, fewer deps at runtime) |
 | Three.js / R3F / Drei | Done (`components/landing/city-scene.tsx`) |
-| Supabase (Postgres, Auth, Realtime, RLS) | Done |
-| PostGIS | Done — geography columns, GiST indexes, point-in-polygon |
+| Convex (database, Auth, reactive queries, server functions) | Done |
+| Geospatial matching | Done — GeoJSON ward boundaries, point-in-polygon and haversine in Convex |
 | MapLibre GL JS + OSM | Done |
 | OSRM routing | Done |
 | Recharts | Done |
 | TanStack Table | Installed; case table implemented directly for full control |
 | date-fns | Installed; IST formatting is arithmetic for hydration safety |
-| React Hook Form + Zod | Installed; wizard uses controlled state + SQL validation |
+| React Hook Form + Zod | Installed; wizard uses controlled state + Convex validators |
 | TanStack Query / Zustand | Installed; server components carry most state |
 | Vitest / Playwright | Configured |
 
@@ -91,10 +91,10 @@ Typography identified as **Parkinsans** by overlay against the reference crop
 |---|---|
 | Premium two-part composition | Done — form + network panel |
 | Email + password, show/hide | Done |
-| Remember session | Done (checkbox; Supabase persists by default) |
-| Forgot password | Done — `resetPasswordForEmail` |
+| Remember session | Done — Convex Auth refresh cookie (httpOnly) |
+| Forgot password | Not configured — no email provider; password resets are administrator-managed |
 | Validation, loading, errors | Done |
-| Supabase Auth | Done |
+| Convex Auth (username + password) | Done |
 | Role mapping from database | Done — `getSessionUser()` |
 | Role-aware redirect | Done — `homeForRole()` |
 | Demo accounts | Done — 5 accounts, passwords set out-of-band |
@@ -142,7 +142,7 @@ rejection reasons, metric definitions, CSV export with provenance header.
 | Requirement | Status |
 |---|---|
 | Structured requirements | Done |
-| Geographic candidate discovery | Done (PostGIS) |
+| Geographic candidate discovery | Done (Convex + haversine) |
 | Capability comparison | Done |
 | Availability + provenance classification | Done |
 | Remove unsuitable candidates | Done |
@@ -154,20 +154,18 @@ rejection reasons, metric definitions, CSV export with provenance header.
 
 ## Part 9 — Database
 
-All listed entities exist: profiles, user_roles, organizations, hospital_users,
-ambulance_operator_users, hospitals, hospital_capabilities, hospital_resources,
-hospital_readiness_snapshots, hospital_specialists, hospital_equipment,
-hospital_incoming_cases, ambulances, ambulance_crews, ambulance_locations,
-ambulance_assignments, ambulance_status_history, emergency_cases,
-emergency_requirements, emergency_vitals, emergency_case_events,
-emergency_assignments, route_snapshots, road_hazards, hazard_reports,
-route_change_events, pre_alerts, pre_alert_events, hospital_acknowledgements,
-clinical_handoffs, notifications, notification_delivery_logs, family_access_tokens,
-notification_preferences, integrations, data_source_health, audit_logs,
-system_events.
+All listed entities exist in `convex/schema.ts`: profiles, userRoles, organizations,
+hospitalUsers, hospitals, hospitalCapabilities, hospitalResources,
+hospitalReadinessSnapshots, hospitalSpecialists, hospitalEquipment,
+hospitalIncomingCases, ambulances, ambulanceCrews, ambulanceLocations,
+ambulanceAssignments, ambulanceStatusHistory, emergencyCases,
+emergencyRequirements, emergencyVitals, emergencyCaseEvents,
+emergencyAssignments, routeSnapshots, roadHazards, hazardReports,
+routeChangeEvents, preAlerts, preAlertEvents, hospitalAcknowledgements,
+clinicalHandoffs, familyAccessTokens, integrations, auditLogs.
 
-Primary keys, foreign keys, constraints, indexes, timestamps, provenance and RLS
-are defined throughout.
+References, indexes, timestamps and provenance are defined throughout.
+Authorization is enforced in functions rather than row-level policies.
 
 ## Part 10 — Data sources
 
@@ -185,12 +183,12 @@ headings. Tables, charts, maps and panels built on them.
 
 Create emergency, approve destination, assign ambulance, accept/decline, send
 pre-alert, acknowledge, update ETA, record handoff, close case, report hazard,
-update capacity, export CSV — all call real RPCs or real queries.
+update capacity, export CSV — all call real Convex mutations or queries.
 
 ## Part 13 — Security
 
-See `docs/security.md`. RLS everywhere, separated patient identity, tokenised family
-access, audited mutations, no service-role key in the app.
+See `docs/security.md`. Function-level authorization on every call, separated
+patient identity, tokenised family access, audited mutations, no admin key in the app.
 
 ## Part 14 — Performance
 

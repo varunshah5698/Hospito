@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { haversineKm, estimateMinutes } from "@/lib/geo";
+
+// routing.ts is server-only; the marker import is a no-op under test.
+vi.mock("server-only", () => ({}));
 
 /**
  * The routing module's pure helpers. The network call itself is exercised in the
@@ -43,5 +46,37 @@ describe("estimateMinutes", () => {
     const mins = estimateMinutes(10);
     expect(mins).toBeGreaterThan(30);
     expect(mins).toBeLessThan(45);
+  });
+});
+
+describe("tomtomAlternatives", () => {
+  it("maps TomTom points to [lon, lat] and keeps the traffic duration", async () => {
+    const { tomtomAlternatives } = await import("@/lib/routing");
+    const alts = tomtomAlternatives([
+      {
+        summary: { lengthInMeters: 4200, travelTimeInSeconds: 900 },
+        legs: [
+          {
+            points: [
+              { latitude: 19.1, longitude: 72.8 },
+              { latitude: 19.2, longitude: 72.9 },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(alts).toHaveLength(1);
+    expect(alts[0].durationS).toBe(900);
+    expect(alts[0].distanceM).toBe(4200);
+    expect(alts[0].geometry).toEqual([
+      [72.8, 19.1],
+      [72.9, 19.2],
+    ]);
+  });
+
+  it("drops routes with no geometry", async () => {
+    const { tomtomAlternatives } = await import("@/lib/routing");
+    expect(tomtomAlternatives([{ summary: { lengthInMeters: 10 } }])).toEqual([]);
+    expect(tomtomAlternatives(undefined)).toEqual([]);
   });
 });

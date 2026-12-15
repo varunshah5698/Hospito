@@ -2,19 +2,19 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, Filter, MapPin, Search, ShieldCheck, TriangleAlert } from "lucide-react";
-import { Badge, Card, CardHeader, EmptyState, Input, StatusPill } from "@/components/ui";
+import { Building2, MapPin, Search } from "lucide-react";
+import { Badge, Card, EmptyState, Input, StatusPill } from "@/components/ui";
 import { EmergencyMap, type MapMarker } from "@/components/maps/emergency-map";
 import { PROVENANCE_META, READINESS_META } from "@/lib/domain";
 import { cn, relativeTime } from "@/lib/utils";
 import type { HospitalSummary } from "@/lib/data/hospitals";
 
-const READINESS_FILTERS = ["all", "ready", "limited", "unavailable", "unknown", "stale"] as const;
+type ReadinessFilter = "all" | "ready" | "limited" | "unavailable" | "unknown" | "stale";
 const TYPE_FILTERS = ["all", "municipal", "state_government", "private", "trust"] as const;
 
 export function HospitalNetwork({ hospitals, nowIso }: { hospitals: HospitalSummary[]; nowIso: string }) {
   const [q, setQ] = useState("");
-  const [readiness, setReadiness] = useState<(typeof READINESS_FILTERS)[number]>("all");
+  const [readiness, setReadiness] = useState<ReadinessFilter>("all");
   const [type, setType] = useState<(typeof TYPE_FILTERS)[number]>("all");
   const [selected, setSelected] = useState<string | null>(null);
 

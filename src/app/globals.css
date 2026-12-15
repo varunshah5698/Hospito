@@ -14,6 +14,7 @@
   --color-plum-600: #583a50;
   --color-plum-400: #8a6f86;
   --color-orange: #e24b2f;
+  --color-orange-deep: #c73a1f;
   --color-orange-soft: #fdece8;
   --color-orange-tint: #e56148;
   --color-mint: #a5e6c1;
@@ -69,6 +70,21 @@
 html {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  scroll-padding-top: 7rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+::selection {
+  background: var(--color-orange);
+  color: #ffffff;
+}
+
+input,
+textarea {
+  caret-color: var(--color-orange);
 }
 
 body {
@@ -140,3 +156,134 @@ body {
 /* Utility: hide scrollbar but keep scrolling */
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* ---------------------------------------------------------------------
+   Landing footer scene. Motion is opt-in and never runs for reduced motion.
+   --------------------------------------------------------------------- */
+@keyframes gh-drive {
+  from { transform: translateX(-160px); }
+  to   { transform: translateX(1360px); }
+}
+@keyframes gh-bob {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-5px); }
+}
+@keyframes gh-blink {
+  0%, 40% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
+@keyframes gh-ping {
+  0%   { transform: scale(0.7); opacity: 0.55; }
+  70%, 100% { transform: scale(2); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gh-ambulance { animation: gh-drive 24s linear infinite; }
+  .gh-heart     { animation: gh-bob 4.5s ease-in-out infinite; }
+  .gh-beacon    { animation: gh-blink 1.2s steps(2, start) infinite; }
+  .gh-node-ring { animation: gh-ping 2.8s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+}
+
+/* ---------------------------------------------------------------------
+   Editorial layer: paper grain, scroll choreography, route progress.
+   All motion is progressive enhancement.
+   --------------------------------------------------------------------- */
+.gh-grain::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  mix-blend-mode: multiply;
+}
+
+.gh-dots {
+  background-image: radial-gradient(rgba(53, 1, 43, 0.18) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 65% 65% at 30% 25%, #000 15%, transparent 78%);
+  mask-image: radial-gradient(ellipse 65% 65% at 30% 25%, #000 15%, transparent 78%);
+}
+
+@keyframes gh-reveal {
+  from { opacity: 0; transform: translateY(22px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-reveal] {
+      animation: gh-reveal cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation-timeline: view();
+      animation-range: entry 5% cover 26%;
+    }
+  }
+}
+
+@keyframes gh-route-fill {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-route-fill] {
+      animation: gh-route-fill linear both;
+      animation-timeline: view();
+      animation-range: entry 10% cover 78%;
+      transform-origin: top;
+    }
+  }
+}
+
+@keyframes gh-dash {
+  to { stroke-dashoffset: -44; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gh-route-dash { animation: gh-dash 2.6s linear infinite; }
+}
+
+@keyframes gh-marquee {
+  to { transform: translateX(-50%); }
+}
+
+.gh-marquee {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+.gh-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: gh-marquee 52s linear infinite;
+}
+.gh-marquee:hover .gh-marquee-track { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gh-marquee {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .gh-marquee-track {
+    animation: none;
+    width: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.5rem;
+  }
+  .gh-marquee-track > div {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.25rem 0;
+  }
+  .gh-marquee-dupe { display: none; }
+}
+
+/* Sign-in entrance. Motion dies under the global reduced-motion rule. */
+@keyframes login-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.login-rise { animation: login-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }

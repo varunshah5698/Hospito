@@ -4,14 +4,16 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Ambulance, Check, CheckCircle2, Clock, MapPin, Navigation, Phone, Radio, Siren, TriangleAlert, X,
+  Ambulance, Check, CheckCircle2, Clock, Navigation, Phone, Radio, TriangleAlert, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, Card, EmptyState, StatusPill } from "@/components/ui";
-import { EmergencyMap, type MapMarker, type MapRoute } from "@/components/maps/emergency-map";
+import { EmergencyMap, type MapMarker } from "@/components/maps/emergency-map";
 import { CASE_STATUS_LABEL, categoryMeta, type CaseStatus } from "@/lib/domain";
-import { clockTime, cn } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { clockTime } from "@/lib/utils";
+import { useMutation } from "convex/react";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 
 type CrewData = {
   assignment: { id: string; status: string; etaToScene: number | null; callSign: string | null };
@@ -34,6 +36,8 @@ const FLOW: Array<{ status: CaseStatus; label: string; hint: string }> = [
 
 export function CrewConsole({ data, online }: { data: CrewData | null; online: boolean }) {
   const router = useRouter();
+  const respondAssignment = useMutation(api.lifecycle.respondAssignment);
+  const transitionCase = useMutation(api.lifecycle.transitionCase);
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<Array<{ status: CaseStatus; at: string }>>([]);
@@ -41,19 +45,19 @@ export function CrewConsole({ data, online }: { data: CrewData | null; online: b
   async function respond(accept: boolean) {
     if (!data) return;
     setBusy("respond");
-    const supabase = createClient();
-    const { error } = await supabase.rpc("respond_assignment", {
-      p_assignment: data.assignment.id,
-      p_accept: accept,
-      p_reason: accept ? null : "Crew unavailable",
-    });
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await respondAssignment({
+        assignmentId: data.assignment.id as Id<"ambulanceAssignments">,
+        accept,
+        reason: accept ? undefined : "Crew unavailable",
+      });
+      toast.success(accept ? "Assignment accepted" : "Assignment declined");
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not respond to the assignment.");
+    } finally {
+      setBusy(null);
     }
-    toast.success(accept ? "Assignment accepted" : "Assignment declined");
-    startTransition(() => router.refresh());
   }
 
   async function advance(to: CaseStatus) {
@@ -64,20 +68,19 @@ export function CrewConsole({ data, online }: { data: CrewData | null; online: b
       return;
     }
     setBusy("advance");
-    const supabase = createClient();
-    const { error } = await supabase.rpc("transition_case", {
-      p_case: data.case.id,
-      p_to: to,
-      p_note: null,
-      p_payload: { source: "crew_app" },
-    });
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await transitionCase({
+        caseId: data.case.id as Id<"emergencyCases">,
+        to,
+        payload: { source: "crew_app" },
+      });
+      toast.success(`Status: ${CASE_STATUS_LABEL[to]}`);
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update the case.");
+    } finally {
+      setBusy(null);
     }
-    toast.success(`Status: ${CASE_STATUS_LABEL[to]}`);
-    startTransition(() => router.refresh());
   }
 
   if (!data) {

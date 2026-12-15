@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
 import { getSessionUser } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import { serverQuery } from "@/lib/convex/server";
 import { AppShell } from "@/components/layout/app-shell";
 
 
@@ -20,13 +21,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
   // Pending pre-alerts for the badge (hospital users only).
   let pendingCount = 0;
   if (user.hospitalIds.length > 0) {
-    const supabase = await createClient();
-    const { count } = await supabase
-      .from("pre_alerts")
-      .select("id", { count: "exact", head: true })
-      .in("hospital_id", user.hospitalIds)
-      .in("status", ["SENT", "DELIVERED", "ACKNOWLEDGED"]);
-    pendingCount = count ?? 0;
+    pendingCount = await serverQuery(api.users.pendingPreAlerts, {});
   }
 
   return (

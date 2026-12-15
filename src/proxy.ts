@@ -1,12 +1,38 @@
-import { updateSession } from "@/lib/supabase/middleware";
+import { convexAuthNextjsProxy, nextjsProxyRedirect } from "@/lib/convexAuth";
 import type { NextRequest } from "next/server";
 
-export async function proxy(request: NextRequest) {
-  return updateSession(request);
-}
+const APP_ROUTES = [
+  "/dashboard",
+  "/emergencies",
+  "/hospitals",
+  "/ambulances",
+  "/routing",
+  "/pre-alerts",
+  "/case-tracking",
+  "/analytics",
+  "/administration",
+  "/crew",
+];
+
+export default convexAuthNextjsProxy(
+  async (request: NextRequest, { isAuthenticated }) => {
+    const path = request.nextUrl.pathname;
+    const isAppRoute = APP_ROUTES.some(
+      (route) => path === route || path.startsWith(`${route}/`),
+    );
+    const authed = await isAuthenticated();
+
+    if (!authed && isAppRoute) {
+      return nextjsProxyRedirect(request, "/login");
+    }
+    if (authed && path === "/login") {
+      return nextjsProxyRedirect(request, "/dashboard");
+    }
+  },
+);
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mp4|woff2?)$).*)",
+    "/((?!auth(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mp4|woff2?)$).*)",
   ],
 };

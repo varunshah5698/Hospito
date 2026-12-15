@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { Parkinsans } from "next/font/google";
 import { Toaster } from "sonner";
+import { ConvexAuthNextjsServerProvider } from "@/lib/convexAuth";
 import "./globals.css";
 
 const parkinsans = Parkinsans({
@@ -10,8 +12,10 @@ const parkinsans = Parkinsans({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: {
+// Auth cookies make every route request-time.
+export const instant = false;
+
+export const metadata: Metadata = {  title: {
     default: "Golden Hour · Mumbai Emergency Response Network",
     template: "%s · Golden Hour",
   },
@@ -30,7 +34,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${parkinsans.variable} h-full`}>
       <body className="min-h-full antialiased">
-        {children}
+        <Suspense>
+          <ConvexAuthNextjsServerProvider>
+            {children}
+          </ConvexAuthNextjsServerProvider>
+        </Suspense>
         <Toaster
           position="bottom-right"
           toastOptions={{

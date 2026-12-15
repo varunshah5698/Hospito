@@ -6,7 +6,8 @@ import { AlertTriangle, Droplets, MapPin, Plus, Route as RouteIcon, TrafficCone,
 import { toast } from "sonner";
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Label, Select, Textarea } from "@/components/ui";
 import { EmergencyMap, type MapMarker } from "@/components/maps/emergency-map";
-import { createClient } from "@/lib/supabase/client";
+import { useMutation } from "convex/react";
+import { api } from "@convex/_generated/api";
 import { clockTime, cn, relativeTime } from "@/lib/utils";
 
 type Hazard = {
@@ -50,13 +51,17 @@ export function RoutingWorkspace({
   corridors,
   canReport,
   nowIso,
+  trafficAware,
 }: {
   hazards: Hazard[];
   corridors: Corridor[];
   canReport: boolean;
   nowIso: string;
+  trafficAware: boolean;
 }) {
   const router = useRouter();
+  const createHazard = useMutation(api.lifecycle.createHazard);
+  const clearHazardMutation = useMutation(api.lifecycle.clearHazard);
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -104,52 +109,44 @@ export function RoutingWorkspace({
       return;
     }
     setBusy(true);
-    const supabase = createClient();
-    const { data: userData } = await supabase.auth.getUser();
-    const { error } = await supabase.from("road_hazards").insert({
-      hazard_type: type,
-      severity,
-      title: title.trim(),
-      description: description.trim() || null,
-      location: `SRID=4326;POINT(${pin.lon} ${pin.lat})`,
-      affected_radius_m: Number(radius) || 250,
-      status: "active",
-      source: "manual",
-      source_name: "Dispatcher report",
-      reported_by: userData.user?.id ?? null,
-      reported_by_label: userData.user?.email ?? null,
-      reported_at: new Date().toISOString(),
-    });
-    setBusy(false);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await createHazard({
+        hazardType: type,
+        severity,
+        title: title.trim(),
+        description: description.trim() || undefined,
+        lat: pin.lat,
+        lon: pin.lon,
+        affectedRadiusM: Number(radius) || 250,
+      });
+      toast.success("Hazard reported", { description: "Routing now treats this area as affected." });
+      setFormOpen(false);
+      setTitle("");
+      setDescription("");
+      setPin(null);
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not report the hazard.");
+    } finally {
+      setBusy(false);
     }
-    toast.success("Hazard reported", { description: "Routing now treats this area as affected." });
-    setFormOpen(false);
-    setTitle("");
-    setDescription("");
-    setPin(null);
-    startTransition(() => router.refresh());
   }
 
   async function clearHazard(id: string) {
     setBusy(true);
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("road_hazards")
-      .update({ status: "cleared", cleared_at: new Date().toISOString() })
-      .eq("id", id);
-    setBusy(false);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await clearHazardMutation({ hazardId: id as never });
+      toast.success("Hazard cleared");
+      startTransition(() => router.refresh());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not clear the hazard.");
+    } finally {
+      setBusy(false);
     }
-    toast.success("Hazard cleared");
-    startTransition(() => router.refresh());
   }
 
   const active = hazards.filter((h) => h.status === "active");
+  const liveCount = active.filter((h) => h.source === "tomtom").length;
 
   return (
     <div className="space-y-5">
@@ -160,8 +157,15 @@ export function RoutingWorkspace({
           </p>
           <h1 className="text-h1 text-[var(--color-plum)]">Routes &amp; hazards</h1>
           <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-[var(--color-plum-600)]">
-            {active.length} active hazards across the network. ETAs come from the OSRM road network and are{" "}
-            <strong>not traffic-aware</strong> — no live traffic provider is configured.
+            {active.length} active hazards across the network.{" "}
+            {trafficAware ? (
+              <>ETAs use live traffic-aware road routing.</>
+            ) : (
+              <>
+                ETAs come from the OSRM road network and are <strong>not traffic-aware</strong> — no live traffic
+                provider is configured.
+              </>
+            )}
           </p>
         </div>
         {canReport && (
@@ -236,7 +240,11 @@ export function RoutingWorkspace({
           <CardHeader
             title="Hazard map"
             subtitle="Arterial corridors shown as dashed lines (real OSM geometry)"
-            action={<Badge fg="#8a4b00" bg="#fdf1dc">No live traffic feed</Badge>}
+            action={
+              <Badge fg={trafficAware ? "#1f8a5b" : "#8a4b00"} bg={trafficAware ? "#e4f6ec" : "#fdf1dc"}>
+                {trafficAware ? `Live TomTom feed · ${liveCount} shown` : "No live traffic feed"}
+              </Badge>
+            }
           />
           <EmergencyMap
             markers={markers}
@@ -333,7 +341,7 @@ export function RoutingWorkspace({
                     <p className="mt-1 text-[11px] text-[var(--color-plum-400)]">
                       Source: {h.source} · status {h.status}
                     </p>
-                    {canReport && h.status === "active" && (
+                    {canReport && h.status === "active" && h.source !== "tomtom" && (
                       <Button size="sm" variant="secondary" className="mt-2" onClick={() => clearHazard(h.id)} loading={busy}>
                         Mark cleared
                       </Button>

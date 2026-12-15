@@ -1,5 +1,6 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import { serverQuery } from "@/lib/convex/server";
 
 export type AppRole =
   | "super_admin"
@@ -22,39 +23,24 @@ export type SessionUser = {
 
 /**
  * Data Access Layer. The single place the app reads the session and roles.
- * Roles come from the database (user_roles), never from a client value.
+ * Roles come from the database (userRoles), never from a client value.
  */
 export async function getSessionUser(): Promise<SessionUser | null> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const [{ data: profile }, { data: roleRows }, { data: hospitalRows }, { data: crewRows }] =
-    await Promise.all([
-      supabase.from("profiles").select("full_name, email, is_demo").eq("id", user.id).maybeSingle(),
-      supabase.from("user_roles").select("role").eq("user_id", user.id),
-      supabase.from("hospital_users").select("hospital_id").eq("user_id", user.id),
-      supabase.from("ambulance_crews").select("ambulance_id").eq("user_id", user.id).eq("is_active", true),
-    ]);
-
-  const roles = (roleRows ?? []).map((r) => r.role as AppRole);
-  const order: AppRole[] = [
-    "super_admin", "dispatcher", "hospital_admin", "hospital_emergency_team", "ambulance_crew", "family",
-  ];
-  const primaryRole = order.find((r) => roles.includes(r)) ?? null;
-
-  return {
-    id: user.id,
-    email: profile?.email ?? user.email ?? null,
-    fullName: profile?.full_name ?? (user.user_metadata?.full_name as string | undefined) ?? null,
-    roles,
-    primaryRole,
-    hospitalIds: (hospitalRows ?? []).map((h) => h.hospital_id),
-    ambulanceIds: (crewRows ?? []).map((c) => c.ambulance_id),
-    isDemo: Boolean(profile?.is_demo),
-  };
+  try {
+    const user = await serverQuery(api.users.session, {});
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      roles: user.roles as AppRole[],
+      primaryRole: user.primaryRole as AppRole | null,
+      hospitalIds: user.hospitalIds,
+      ambulanceIds: user.ambulanceIds,
+      isDemo: user.isDemo,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Where a role lands after sign-in. */

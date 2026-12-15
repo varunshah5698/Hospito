@@ -3,12 +3,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowRight, Ambulance, Building2, CircleDot, Clock, Filter, MapPin, Siren,
+  AlertTriangle, ArrowRight, CircleDot, Clock, MapPin, Siren,
 } from "lucide-react";
 import {
   Area, AreaChart, Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { Badge, Button, Card, CardHeader, EmptyState, SectionHeading, StatusPill } from "@/components/ui";
+import { Badge, Card, CardHeader, EmptyState, SectionHeading } from "@/components/ui";
 import { EmergencyMap, type MapMarker, type MapRoute } from "@/components/maps/emergency-map";
 import {
   AMBULANCE_STATUS_META, CASE_STATUS_LABEL, READINESS_META, categoryMeta, type CaseStatus,
@@ -18,7 +18,7 @@ import type { DashboardData } from "@/lib/data/dashboard";
 
 const CATEGORY_FILTERS = ["all", "cardiac", "stroke", "trauma", "road_accident", "obstetric", "general_critical"] as const;
 
-export function CommandCenter({ data }: { data: DashboardData }) {
+export function CommandCenter({ data, trafficAware = false }: { data: DashboardData; trafficAware?: boolean }) {
   const [categoryFilter, setCategoryFilter] = useState<(typeof CATEGORY_FILTERS)[number]>("all");
   const [selectedCase, setSelectedCase] = useState<string | null>(null);
   const [layer, setLayer] = useState<"all" | "hospitals" | "ambulances">("all");
@@ -481,7 +481,7 @@ export function CommandCenter({ data }: { data: DashboardData }) {
 
       <p className="pb-2 text-[11px] text-[var(--color-plum-400)]">
         Generated {clockTime(data.generatedAt)} IST · hospital capacity is simulated for this demonstration ·
-        routing is road-network based and not traffic-aware
+        {trafficAware ? " routing is live traffic-aware via TomTom" : " routing is road-network based and not traffic-aware"}
       </p>
     </div>
   );

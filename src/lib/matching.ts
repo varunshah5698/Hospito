@@ -1,7 +1,10 @@
 import "server-only";
 import { connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import { serverQuery } from "@/lib/convex/server";
 import { route, haversineKm, estimateMinutes, type RouteAlternative } from "@/lib/routing";
+import { matrix } from "@/lib/matrix";
 
 /**
  * Hospital matching.
@@ -127,58 +130,68 @@ export async function matchHospitals(
 ): Promise<MatchResult> {
   // Request-time work: routing and the clock must not be evaluated at prerender.
   await connection();
-  const supabase = await createClient();
 
-  const { data, error } = await supabase.rpc("match_hospitals", {
-    p_case: caseId,
-    p_radius_m: opts.radiusM ?? 12000,
-    p_limit: opts.limit ?? 12,
+  const result = await serverQuery(api.matching.candidates, {
+    caseId: caseId as Id<"emergencyCases">,
+    radiusM: opts.radiusM ?? 12000,
+    limit: opts.limit ?? 12,
   });
-  if (error) throw new Error(error.message);
-
-  const raw = data as unknown as {
+  const raw = result as unknown as {
     case_id: string;
     category: string;
+    origin: { lat: number; lon: number };
     requirements: Array<{ key: string; level: string; min: number }>;
     radius_m: number;
     candidates: Candidate[];
   };
 
-  const { data: caseRow } = await supabase
-    .from("emergency_cases")
-    .select("incident_location")
-    .eq("id", caseId)
-    .single();
-
-  // incident_location comes back as WKB hex; fetch coordinates via a tiny RPC-free query.
-  const { data: coords } = await supabase
-    .rpc("case_coordinates", { p_case: caseId })
-    .maybeSingle<{ lat: number; lon: number }>();
-
-  const origin = coords ?? { lat: 19.076, lon: 72.8777 };
+  const origin = raw.origin;
 
   let routingDegraded = false;
   let routingError: string | undefined;
   let provider = "osrm_public";
+  let trafficAware = false;
+
+  // One synchronous matrix call gives live-traffic ETAs for every candidate;
+  // route calls remain the fallback for cells the matrix could not process.
+  const cells = await matrix(
+    origin,
+    raw.candidates.map((c) => ({ lat: c.lat, lon: c.lon })),
+  );
 
   const enriched: Candidate[] = [];
-  for (const c of raw.candidates) {
-    const r = await route(origin, { lat: c.lat, lon: c.lon }, { alternatives: 1, timeoutMs: 5000 });
-    provider = r.provider;
-    if (r.degraded) {
-      routingDegraded = true;
-      routingError = r.error;
+  for (let i = 0; i < raw.candidates.length; i++) {
+    const c = raw.candidates[i];
+    const cell = cells?.[i] ?? null;
+    let routeAvailable = false;
+    let km: number;
+    let eta: number;
+
+    if (cell) {
+      provider = "tomtom_matrix";
+      trafficAware = true;
+      routeAvailable = true;
+      km = cell.distanceM / 1000;
+      eta = Math.max(1, Math.round(cell.durationS / 60));
+    } else {
+      const r = await route(origin, { lat: c.lat, lon: c.lon }, { alternatives: 1, timeoutMs: 5000 });
+      provider = r.provider;
+      trafficAware = trafficAware || r.trafficAware;
+      if (r.degraded) {
+        routingDegraded = true;
+        routingError = r.error;
+      }
+      const best: RouteAlternative | undefined = r.alternatives[0];
+      routeAvailable = Boolean(best);
+      km = best ? best.distanceM / 1000 : haversineKm(origin, { lat: c.lat, lon: c.lon });
+      eta = best ? Math.max(1, Math.round(best.durationS / 60)) : estimateMinutes(km);
     }
-    const best: RouteAlternative | undefined = r.alternatives[0];
-    const km = best ? best.distanceM / 1000 : haversineKm(origin, { lat: c.lat, lon: c.lon });
-    const eta = best ? Math.max(1, Math.round(best.durationS / 60)) : estimateMinutes(km);
 
     enriched.push({
       ...c,
       eta_minutes: eta,
       distance_km: Math.round(km * 10) / 10,
-      route_available: Boolean(best),
-      route_geometry: opts.withGeometry && best ? best.geometry : undefined,
+      route_available: routeAvailable,
       rank: null,
       score: null,
       rank_reason: "",
@@ -199,6 +212,18 @@ export async function matchHospitals(
     s.c.score = Math.round(s.score * 10) / 10;
     s.c.rank_reason = s.reason;
   });
+
+  // The matrix returns summaries, not geometry: fetch one route for the winner.
+  if (opts.withGeometry && scored[0]) {
+    const pick = scored[0].c;
+    const r = await route(origin, { lat: pick.lat, lon: pick.lon }, { alternatives: 1, timeoutMs: 5000 });
+    const best = r.alternatives[0];
+    if (best) pick.route_geometry = best.geometry;
+    if (!trafficAware) {
+      trafficAware = r.trafficAware;
+      provider = r.provider;
+    }
+  }
 
   for (const c of enriched) {
     if (!c.eligible) {
@@ -224,7 +249,7 @@ export async function matchHospitals(
     radiusM: raw.radius_m,
     candidates: enriched,
     recommended: scored[0]?.c ?? null,
-    routing: { provider, trafficAware: false, degraded: routingDegraded, error: routingError },
+    routing: { provider, trafficAware, degraded: routingDegraded, error: routingError },
     computedAt: new Date().toISOString(),
   };
 }

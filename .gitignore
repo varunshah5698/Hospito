@@ -31,6 +31,10 @@ yarn-error.log*
 .env
 .env*.local
 
+# local tool state
+/.convex/
+supabase/.temp/
+
 # generated reference extracts (regenerate with scripts/fetch-osm-reference.sh)
 /data/raw/_*.sql
 /data/raw/_*.json

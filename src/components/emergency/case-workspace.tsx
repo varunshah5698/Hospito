@@ -1,23 +1,25 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  AlertTriangle, Ambulance, ArrowRight, Bell, Building2, Check, CheckCircle2, Clock,
-  MapPin, Navigation, Phone, Route as RouteIcon, ShieldAlert, Siren, User, X, XCircle,
+  AlertTriangle, Ambulance, Bell, Building2, Check, CheckCircle2, Clock,
+  MapPin, ShieldAlert, X, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, Card, CardHeader, EmptyState, Input, Label, Select, StatusPill, Textarea } from "@/components/ui";
-import { EmergencyMap, type MapMarker, type MapRoute } from "@/components/maps/emergency-map";
+import { Badge, Button, Card, CardHeader, EmptyState, Input, Label, StatusPill, Textarea } from "@/components/ui";
+import { EmergencyMap, type MapMarker, type MapPolygon, type MapRoute } from "@/components/maps/emergency-map";
 import {
-  AMBULANCE_STATUS_META, CASE_STATUS_LABEL, PRE_ALERT_STATUS_META, READINESS_META,
+  CASE_STATUS_LABEL, PRE_ALERT_STATUS_META, READINESS_META,
   VEHICLE_CATEGORY_LABEL, categoryMeta, type CaseStatus,
 } from "@/lib/domain";
 import { clockTime, cn, formatDistance, formatMinutes, relativeTime } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
 import type { Candidate, MatchResult } from "@/lib/matching";
 import type { CaseDetail, CaseRequirement } from "@/lib/data/case";
+import { useConvex } from "convex/react";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 
 type AmbulanceRow = {
   id: string;
@@ -64,7 +66,6 @@ export function CaseWorkspace({
   detail,
   requirements,
   timeline,
-  routes,
   preAlerts,
   hospitalAssignments,
   ambulanceAssignments,
@@ -101,6 +102,7 @@ export function CaseWorkspace({
   match: MatchResult | null;
 }) {
   const router = useRouter();
+  const convex = useConvex();
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<"matching" | "dispatch" | "prealert" | "timeline">("matching");
@@ -109,11 +111,24 @@ export function CaseWorkspace({
   const [etaValue, setEtaValue] = useState("");
   const [handoffClinician, setHandoffClinician] = useState("");
   const [handoffNotes, setHandoffNotes] = useState("");
+  const [reachArea, setReachArea] = useState<[number, number][] | null>(null);
 
   const cat = categoryMeta(detail.category);
   const activePreAlert = preAlerts.find((p) => !["REJECTED", "EXPIRED", "CANCELLED"].includes(p.status)) ?? null;
   const activeHospitalAssignment = hospitalAssignments.find((h) => ["approved", "confirmed"].includes(h.status)) ?? null;
   const activeAmbulanceAssignment = ambulanceAssignments.find((a) => ["pending_acceptance", "accepted"].includes(a.status)) ?? null;
+
+  useEffect(() => {
+    if (detail.lat === null || detail.lon === null) return;
+    const controller = new AbortController();
+    fetch(`/api/reachable?lat=${detail.lat}&lon=${detail.lon}&minutes=15`, {
+      signal: controller.signal,
+    })
+      .then((res) => res.json())
+      .then((json: { boundary?: [number, number][] | null }) => setReachArea(json.boundary ?? null))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [detail.lat, detail.lon]);
 
   const markers: MapMarker[] = useMemo(() => {
     const out: MapMarker[] = [];
@@ -155,6 +170,11 @@ export function CaseWorkspace({
     return out;
   }, [match]);
 
+  const areas = useMemo<MapPolygon[]>(
+    () => (reachArea ? [{ id: "reach-15", coordinates: reachArea, color: "#e24b2f", fillOpacity: 0.1 }] : []),
+    [reachArea],
+  );
+
   const fitTo = useMemo(() => {
     const pts: [number, number][] = [];
     if (detail.lon !== null && detail.lat !== null) pts.push([detail.lon, detail.lat]);
@@ -165,16 +185,80 @@ export function CaseWorkspace({
 
   async function callRpc(name: string, args: Record<string, unknown>, successMessage: string) {
     setBusy(name);
-    const supabase = createClient();
-    const { error } = await supabase.rpc(name, args);
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
+    const caseId = args.p_case as Id<"emergencyCases">;
+    try {
+      switch (name) {
+        case "approve_destination":
+          await convex.mutation(api.lifecycle.approveDestination, {
+            caseId,
+            hospitalId: args.p_hospital as Id<"hospitals">,
+            snapshot: args.p_snapshot,
+            overrideReason: (args.p_override_reason as string | null) ?? undefined,
+          });
+          break;
+        case "assign_ambulance":
+          await convex.mutation(api.lifecycle.assignAmbulance, {
+            caseId,
+            ambulanceId: args.p_ambulance as Id<"ambulances">,
+            recommendation: args.p_recommendation,
+          });
+          break;
+        case "transition_case":
+          await convex.mutation(api.lifecycle.transitionCase, {
+            caseId,
+            to: args.p_to as string,
+            note: (args.p_note as string | null) ?? undefined,
+            payload: args.p_payload,
+          });
+          break;
+        case "create_pre_alert":
+          await convex.mutation(api.lifecycle.createPreAlert, {
+            caseId,
+            summary: (args.p_summary as string | null) ?? undefined,
+          });
+          break;
+        case "ack_pre_alert":
+          await convex.mutation(api.lifecycle.ackPreAlert, {
+            preAlertId: args.p_pre_alert as Id<"preAlerts">,
+            response: args.p_response as string,
+            note: (args.p_note as string | null) ?? undefined,
+            missing: (args.p_missing as string[]) ?? [],
+          });
+          break;
+        case "reject_hospital":
+          await convex.mutation(api.lifecycle.rejectHospital, {
+            caseId,
+            reason: args.p_reason as string,
+            missing: (args.p_missing as string[]) ?? [],
+          });
+          break;
+        case "update_case_eta":
+          await convex.mutation(api.lifecycle.updateCaseEta, {
+            caseId,
+            etaAt: args.p_eta_at as string,
+            reason: (args.p_reason as string | null) ?? undefined,
+          });
+          break;
+        case "record_handoff":
+          await convex.mutation(api.lifecycle.recordHandoff, {
+            caseId,
+            clinician: (args.p_receiving_clinician as string | null) ?? undefined,
+            notes: (args.p_notes as string | null) ?? undefined,
+            complete: Boolean(args.p_complete),
+          });
+          break;
+        default:
+          throw new Error(`Unknown action ${name}`);
+      }
+      toast.success(successMessage);
+      startTransition(() => router.refresh());
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "The action failed.");
       return false;
+    } finally {
+      setBusy(null);
     }
-    toast.success(successMessage);
-    startTransition(() => router.refresh());
-    return true;
   }
 
   async function approve(hospitalId: string, candidate: Candidate) {
@@ -259,17 +343,20 @@ export function CaseWorkspace({
 
   async function createFamilyLink() {
     setBusy("family");
-    const supabase = createClient();
-    const { data, error } = await supabase.rpc("create_family_token", { p_case: detail.id, p_hours: 72, p_label: "Family" });
-    setBusy(null);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      const data = await convex.action(api.lifecycle.createFamilyToken, {
+        caseId: detail.id as Id<"emergencyCases">,
+        hours: 72,
+        label: "Family",
+      });
+      const url = `${window.location.origin}/track/${data.token}`;
+      await navigator.clipboard.writeText(url).catch(() => undefined);
+      toast.success("Family link created and copied", { description: url });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create the family link.");
+    } finally {
+      setBusy(null);
     }
-    const token = (data as { token: string }).token;
-    const url = `${window.location.origin}/track/${token}`;
-    await navigator.clipboard.writeText(url).catch(() => undefined);
-    toast.success("Family link created and copied", { description: url });
   }
 
   const nextActions = useMemo(() => {
@@ -414,7 +501,11 @@ export function CaseWorkspace({
               action={
                 match ? (
                   <Badge fg={match.routing.degraded ? "#c0392b" : "#1f8a5b"} bg={match.routing.degraded ? "#fdeae7" : "#e4f6ec"}>
-                    {match.routing.degraded ? "Routing degraded" : "OSRM road routing"}
+                    {match.routing.degraded
+                      ? "Routing degraded"
+                      : match.routing.trafficAware
+                        ? "Live traffic routing"
+                        : "Road-network routing"}
                   </Badge>
                 ) : null
               }
@@ -525,7 +616,18 @@ export function CaseWorkspace({
           </Card>
 
           <div className="space-y-3">
-            <EmergencyMap markers={markers} routes={routesForMap} fitTo={fitTo} className="h-[360px] w-full" />
+            <EmergencyMap
+              markers={markers}
+              routes={routesForMap}
+              polygons={areas}
+              fitTo={fitTo}
+              className="h-[360px] w-full"
+            />
+            {areas.length > 0 && (
+              <p className="px-1 text-[10.5px] text-[var(--color-plum-400)]">
+                Shaded area: 15-minute drive from the incident with live traffic (TomTom Reachable Range).
+              </p>
+            )}
             <Card className="p-4">
               <p className="text-[12.5px] font-semibold text-[var(--color-plum)]">Requirements for this case</p>
               <ul className="mt-2 space-y-1">

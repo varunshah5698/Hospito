@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { getSessionUser, canDispatch, canManageHospital } from "@/lib/auth";
 import { getAnalytics } from "@/lib/data/analytics";
 import { getWards } from "@/lib/data/cases";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import { serverQuery } from "@/lib/convex/server";
 import { AnalyticsWorkspace } from "@/components/analytics/analytics-workspace";
 import { Skeleton } from "@/components/ui";
 
@@ -31,14 +32,13 @@ async function Body({ searchParams }: { searchParams: Search }) {
     status: pick("status") || "all",
   };
 
-  const supabase = await createClient();
-  const [{ data: hospitals }, wards, data] = await Promise.all([
-    supabase.from("hospitals").select("id, name").eq("is_active", true).order("name"),
+  const [hospitals, wards, data] = await Promise.all([
+    serverQuery(api.hospitals.names, {}),
     getWards(),
     getAnalytics(filters),
   ]);
 
-  return <AnalyticsWorkspace data={data} wards={wards} hospitals={hospitals ?? []} />;
+  return <AnalyticsWorkspace data={data} wards={wards} hospitals={hospitals} />;
 }
 
 export default async function AnalyticsPage({ searchParams }: { searchParams: Search }) {

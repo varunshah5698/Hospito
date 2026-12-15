@@ -12,8 +12,8 @@ export const instant = false;
 export const metadata = { title: "My assignment" };
 
 
-async function Body({ ambulanceIds }: { ambulanceIds: string[] }) {
-  const data = await getCrewAssignment(ambulanceIds);
+async function Body() {
+  const data = await getCrewAssignment();
   return <CrewConsole data={data as never} online />;
 }
 
@@ -24,7 +24,7 @@ export default async function CrewPage() {
 
   return (
     <Suspense fallback={<Skeleton className="mx-auto h-[500px] w-full max-w-md" />}>
-      <Body ambulanceIds={user.ambulanceIds} />
+      <Body />
     </Suspense>
   );
 }

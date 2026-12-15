@@ -34,11 +34,19 @@ export type MapRoute = {
   width?: number;
 };
 
+export type MapPolygon = {
+  id: string;
+  coordinates: [number, number][];
+  color: string;
+  fillOpacity?: number;
+};
+
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
 export function EmergencyMap({
   markers = [],
   routes = [],
+  polygons = [],
   center,
   zoom,
   className,
@@ -49,6 +57,7 @@ export function EmergencyMap({
 }: {
   markers?: MapMarker[];
   routes?: MapRoute[];
+  polygons?: MapPolygon[];
   center?: [number, number];
   zoom?: number;
   className?: string;
@@ -62,14 +71,15 @@ export function EmergencyMap({
   const markersRef = useRef<Record<string, maplibregl.Marker>>({});
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [mounted, setMounted] = useState(false);
 
-  useEffect(() => setMounted(true), []);
   const clickRef = useRef(onMapClick);
-  clickRef.current = onMapClick;
+  useEffect(() => {
+    clickRef.current = onMapClick;
+  }, [onMapClick]);
 
   useEffect(() => {
-    if (!mounted || !containerRef.current || mapRef.current) return;
+    const container = containerRef.current;
+    if (!container || mapRef.current) return;
 
     // MapLibre spawns a worker; give it an explicit same-origin URL so the
     // bundler does not hand back an HTML fallback.
@@ -77,7 +87,7 @@ export function EmergencyMap({
       new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString(),
     );
     const map = new maplibregl.Map({
-      container: containerRef.current,
+      container,
       style: STYLE_URL,
       center: (center ?? MUMBAI_CENTER) as LngLatLike,
       zoom: zoom ?? MUMBAI_ZOOM,
@@ -93,6 +103,37 @@ export function EmergencyMap({
 
     map.on("load", () => {
       setReady(true);
+      // Live traffic flow (server-proxied; transparent tile when unconfigured).
+      map.addSource("traffic-flow", {
+        type: "raster",
+        tiles: [`${window.location.origin}/api/traffic/flow/{z}/{x}/{y}`],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: "Traffic © TomTom",
+      });
+      map.addLayer({
+        id: "traffic-flow",
+        type: "raster",
+        source: "traffic-flow",
+        paint: { "raster-opacity": 0.5 },
+      });
+      // Reachable-range areas (optional)
+      map.addSource("areas", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "areas-fill",
+        type: "fill",
+        source: "areas",
+        paint: {
+          "fill-color": ["get", "color"],
+          "fill-opacity": ["coalesce", ["get", "fillOpacity"], 0.12],
+        },
+      });
+      map.addLayer({
+        id: "areas-line",
+        type: "line",
+        source: "areas",
+        paint: { "line-color": ["get", "color"], "line-width": 1.5, "line-dasharray": [4, 2] },
+      });
       // Route layer
       map.addSource("routes", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addLayer({
@@ -122,14 +163,19 @@ export function EmergencyMap({
       clickRef.current?.(e.lngLat.lat, e.lngLat.lng);
     });
 
+    // MapLibre overrides the container position, so track size changes here.
+    const resizeObserver = new ResizeObserver(() => map.resize());
+    resizeObserver.observe(container);
+
     return () => {
+      resizeObserver.disconnect();
       Object.values(markersRef.current).forEach((m) => m.remove());
       markersRef.current = {};
       map.remove();
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mounted]);
+  }, []);
 
   // Markers
   useEffect(() => {
@@ -221,6 +267,21 @@ export function EmergencyMap({
     });
   }, [routes, ready]);
 
+  // Reachable-range polygons
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const src = map.getSource("areas") as maplibregl.GeoJSONSource | undefined;
+    src?.setData({
+      type: "FeatureCollection",
+      features: polygons.map((p) => ({
+        type: "Feature",
+        properties: { color: p.color, fillOpacity: p.fillOpacity ?? 0.12 },
+        geometry: { type: "Polygon", coordinates: [p.coordinates] },
+      })),
+    });
+  }, [polygons, ready]);
+
   // Wards
   useEffect(() => {
     const map = mapRef.current;
@@ -246,13 +307,13 @@ export function EmergencyMap({
 
   return (
     <div className={cn("relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-hairline)] bg-[var(--color-lavender-soft)]", className)}>
-      <div ref={containerRef} className="absolute inset-0" />
+      <div ref={containerRef} className="h-full w-full" />
       {!ready && !failed && (
         <div className="absolute inset-0 grid place-items-center">
           <p className="text-[12.5px] font-medium text-[var(--color-plum-600)]">Loading map…</p>
         </div>
       )}
-      {mounted && ready && markers.length === 0 && (
+      {ready && markers.length === 0 && (
         <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
           <span className="rounded-full bg-white/90 px-3 py-1 text-[11px] font-medium text-[var(--color-plum-600)] shadow-sm">
             No incidents match this filter

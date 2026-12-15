@@ -2,63 +2,62 @@
 
 ## Shape
 
-A single Next.js 16 application (App Router) over a Supabase Postgres database.
-There is no separate backend service: the database is the source of truth and
-every mutation goes through a `SECURITY DEFINER` function that performs its own
-authorisation. Server Components read through a thin data-access layer; Client
-Components call RPCs directly with the user's session.
+A single Next.js 16 application (App Router) over a Convex deployment. Convex
+owns the database, authentication, and all mutation rules. Server Components read
+through a thin data-access layer; Client Components call Convex mutations through
+typed hooks.
 
 ```
 Browser ──► Next.js (RSC + client components)
               │
-              ├─ lib/data/*        server-side reads (RLS applies)
+              ├─ lib/data/*        server-side reads via Convex
               ├─ lib/matching.ts   routing + ranking (server)
               │
-              └─ supabase-js ──► Postgres (RLS + SECURITY DEFINER RPCs)
-                                   │
-                                   ├─ PostGIS   geography, ward polygons
-                                   └─ Realtime  case/ambulance/pre-alert streams
+              └─ Convex client ──► Convex functions (queries/mutations/actions)
+                                    │
+                                    ├─ reactive queries (live updates)
+                                    ├─ Convex Auth (username + password)
+                                    └─ server-side authorization
 ```
 
-## Why the database owns the rules
+## Why the backend owns the rules
 
 Three reasons, in order of importance:
 
 1. **Medical safety.** "Unknown capacity is not available" must hold no matter
-   which client calls. A frontend guard can be bypassed; a `NOT NULL` policy and a
-   readiness function cannot.
+   which client calls. A frontend guard can be bypassed; a server-side readiness
+   function cannot.
 2. **Multiple roles, one record.** Dispatch, hospital staff and crews read the same
-   case through different lenses. RLS expresses that once.
+   case through different lenses. `canViewCase` expresses that once.
 3. **Auditability.** State transitions and readiness changes are validated and
    logged in the same transaction that changes them.
 
 ## Layers
 
-### Database (authoritative)
+### Convex (authoritative)
 
 | Concern | Where |
 |---|---|
-| Identity & roles | `profiles`, `user_roles`, `has_role()`, `is_dispatch()` |
-| Reference geography | `wards`, `localities`, `road_corridors` (PostGIS) |
-| Hospital intelligence | `hospitals`, `hospital_capabilities/resources/specialists/equipment`, `hospital_readiness()` |
-| Matching | `match_hospitals()` |
-| Case lifecycle | `emergency_cases`, `case_status_transitions`, `transition_case()` |
-| Coordination | `pre_alerts`, `ack_pre_alert()`, `clinical_handoffs`, `record_handoff()` |
-| Access control | RLS policies + `can_view_case()`, `can_view_patient_identity()` |
-| Audit | `audit_logs`, `hospital_update_log`, `emergency_case_events` |
+| Identity & roles | `users`, `profiles`, `userRoles`, `convex/lib/authz.ts` |
+| Reference geography | `wards`, `localities`, `roadCorridors` (GeoJSON in documents) |
+| Hospital intelligence | `hospitals`, `hospitalCapabilities/resources/specialists/equipment`, `convex/lib/readiness.ts` |
+| Matching | `convex/matching.ts` |
+| Case lifecycle | `emergencyCases`, `emergencyCaseEvents`, `convex/lifecycle.ts` |
+| Coordination | `preAlerts`, `hospitalAcknowledgements`, `clinicalHandoffs` |
+| Access control | function-level checks + `canViewCase` / `canViewPatientIdentity` |
+| Audit | `auditLogs`, `hospitalUpdateLog`, `emergencyCaseEvents` |
 
 ### Server data access (`src/lib/data/*`)
 
-One module per product area. Each function reads through the request-scoped
-Supabase client so RLS is applied as the signed-in user. No service-role key is
-used anywhere in the running application.
+One module per product area. Each function calls `serverQuery()` with the signed-in
+user's access token, so Convex can apply the same authorization checks.
 
 ### Intelligence (`src/lib/matching.ts`, `src/lib/routing.ts`)
 
 - `routing.ts` is a provider abstraction over OSRM. It returns `trafficAware:
   false` and a `degraded` flag rather than pretending.
-- `matching.ts` calls `match_hospitals()` for hard eligibility, then adds routed
-  ETAs and the transparent score. It never overrides the database's eligibility
+- `matching.ts` calls `matching.candidates` for hard eligibility, then adds routed
+  ETAs and the transparent score. It never overrides the server's eligibility
   decision.
 
 ### Presentation (`src/components/*`)
@@ -70,15 +69,15 @@ enters the authenticated bundle.
 ## Data flow: creating an emergency
 
 1. Wizard collects category, location, patient report, requirements.
-2. `POST /api/locate` resolves the BMC ward and nearest locality (PostGIS).
-3. `create_emergency(payload)` inserts the case, copies the category template
-   requirements, writes the first event, and notifies dispatch.
-4. The case page calls `match_hospitals()` then `route()` per candidate.
-5. Dispatcher approves → `approve_destination()` writes the assignment, sets the
+2. `POST /api/locate` resolves the BMC ward and nearest locality from Convex.
+3. `createEmergency(payload)` inserts the case, copies the category template
+   requirements, writes the first event, and records an audit row.
+4. The case page calls `matching.candidates` then `route()` per candidate.
+5. Dispatcher approves → `approveDestination` writes the assignment, sets the
    destination, creates the incoming-case row, and transitions the case.
-6. Ambulance assignment → `assign_ambulance()`; crew accepts → `respond_assignment()`.
-7. `create_pre_alert()` → hospital sees it in the inbox → `ack_pre_alert()`.
-8. `record_handoff()` → `transition_case('HANDOFF_COMPLETED')` → `CLOSED`.
+6. Ambulance assignment → `assignAmbulance`; crew accepts → `respondAssignment`.
+7. `createPreAlert` → hospital sees it in the inbox → `ackPreAlert`.
+8. `recordHandoff` → `transitionCase('HANDOFF_COMPLETED')` → `CLOSED`.
 
 Every step is a separate transaction with its own audit row, so a failure never
 leaves a half-applied state.
@@ -101,7 +100,7 @@ leaves a half-applied state.
 | Hospital capacity stale | Readiness returns `stale`; hospital is excluded from ranking |
 | Hospital declines | Case → `REROUTING`, destination cleared, re-match offered |
 | Crew offline | Status changes queue client-side and are labelled as queued |
-| Unauthorised RPC | Postgres raises `42501`; the UI surfaces the message |
+| Unauthorized call | Convex throws; the UI surfaces the message |
 
 ## Deliberate non-goals
 

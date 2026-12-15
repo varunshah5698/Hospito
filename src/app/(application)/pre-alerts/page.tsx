@@ -12,8 +12,8 @@ export const instant = false;
 export const metadata = { title: "Pre-alerts" };
 
 
-async function Body({ hospitalIds, all, canRespond }: { hospitalIds: string[]; all: boolean; canRespond: boolean }) {
-  const rows = await getPreAlerts({ hospitalIds, all });
+async function Body({ canRespond }: { canRespond: boolean }) {
+  const rows = await getPreAlerts();
   return <PreAlertInbox rows={rows} canRespond={canRespond} nowIso={new Date().toISOString()} />;
 }
 
@@ -22,12 +22,11 @@ export default async function PreAlertsPage() {
   if (!user) redirect("/login");
   if (!canDispatch(user.roles) && !canManageHospital(user.roles)) redirect("/crew");
 
-  const all = canDispatch(user.roles);
-  const canRespond = canManageHospital(user.roles) && !all ? true : canManageHospital(user.roles);
+  const canRespond = canManageHospital(user.roles);
 
   return (
     <Suspense fallback={<Skeleton className="h-[600px] w-full" />}>
-      <Body hospitalIds={user.hospitalIds} all={all} canRespond={canRespond} />
+      <Body canRespond={canRespond} />
     </Suspense>
   );
 }

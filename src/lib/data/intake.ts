@@ -1,5 +1,6 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { api } from "@convex/_generated/api";
+import { serverQuery } from "@/lib/convex/server";
 import type { EmergencyCategory } from "@/lib/domain";
 
 export type RequirementRow = {
@@ -14,38 +15,75 @@ export type RequirementRow = {
 
 /** Category template requirements, as editable starting points. */
 export async function getRequirementTemplate(category: EmergencyCategory): Promise<RequirementRow[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("requirement_templates")
-    .select("capability_key, requirement_level, min_quantity, rationale, validation_status, capability_catalog(label, kind)")
-    .eq("category", category);
-
-  return (data ?? []).map((r) => {
-    const cat = r.capability_catalog as unknown as { label: string; kind: RequirementRow["kind"] } | null;
-    return {
-      key: r.capability_key,
-      label: cat?.label ?? r.capability_key,
-      kind: cat?.kind ?? "facility",
-      level: r.requirement_level as "essential" | "desirable",
-      min: r.min_quantity,
-      rationale: r.rationale,
-      validationStatus: r.validation_status,
-    };
-  });
+  return (await serverQuery(api.intake.requirementTemplate, {
+    category,
+  })) as RequirementRow[];
 }
 
 export async function getCapabilityCatalog() {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("capability_catalog")
-    .select("key, label, kind, sort_order")
-    .order("sort_order");
-  return data ?? [];
+  return await serverQuery(api.intake.capabilityCatalog, {});
 }
 
-/** Address search against real OpenStreetMap data (Nominatim), server-side. */
+const TOMTOM_KEY = process.env.TOMTOM_API_KEY;
+
+/** Address search. TomTom Geocoding + Places when configured, real OSM Nominatim as fallback. */
 export async function searchAddress(query: string) {
   if (query.trim().length < 3) return [];
+  if (TOMTOM_KEY) {
+    const hits = await tomtomSearch(query);
+    if (hits.length) return hits;
+  }
+  return nominatimGeocode(query);
+}
+
+type TomTomResult = {
+  type?: string;
+  address?: { freeformAddress?: string; streetName?: string };
+  poi?: { name?: string };
+  position?: { lat?: number; lon?: number };
+};
+
+/** Geocoding first; if it finds nothing, Places search for landmarks like "Hindmata Cinema". */
+async function tomtomSearch(query: string) {
+  const geocoded = await tomtomFetch("geocode", query);
+  if (geocoded.length) return geocoded;
+  return tomtomFetch("poiSearch", query);
+}
+
+async function tomtomFetch(kind: "geocode" | "poiSearch", query: string) {
+  const url = new URL(`https://api.tomtom.com/search/2/${kind}/${encodeURIComponent(query)}.json`);
+  url.searchParams.set("key", TOMTOM_KEY as string);
+  url.searchParams.set("countrySet", "IN");
+  url.searchParams.set("limit", "6");
+  url.searchParams.set("lat", "19.076");
+  url.searchParams.set("lon", "72.8777");
+  url.searchParams.set("radius", "40000");
+
+  try {
+    const res = await fetch(url, { next: { revalidate: 300 } });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { results?: TomTomResult[] };
+    return (json.results ?? []).flatMap((r) => {
+      const label = r.address?.freeformAddress;
+      const lat = r.position?.lat;
+      const lon = r.position?.lon;
+      if (!label || typeof lat !== "number" || typeof lon !== "number") return [];
+      return [
+        {
+          label,
+          short: r.poi?.name ?? r.address?.streetName ?? label.split(",")[0],
+          lat,
+          lon,
+          type: r.type ?? "address",
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function nominatimGeocode(query: string) {
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "jsonv2");
@@ -81,20 +119,11 @@ export async function searchAddress(query: string) {
 
 /** Ward lookup for a coordinate (real BMC boundaries). */
 export async function wardForPoint(lat: number, lon: number) {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("wards")
-    .select("code, name")
-    .limit(1);
-  // Point-in-polygon is done in SQL via a tiny RPC to keep it exact.
-  const { data: hit } = await supabase.rpc("ward_at_point", { p_lat: lat, p_lon: lon }).maybeSingle();
-  if (hit) return hit as { code: string; name: string };
-  return data?.[0] ? { code: data[0].code, name: data[0].name } : null;
+  return await serverQuery(api.intake.wardAtPoint, { lat, lon });
 }
 
 /** Nearby locality name for display. */
 export async function localityForPoint(lat: number, lon: number) {
-  const supabase = await createClient();
-  const { data } = await supabase.rpc("locality_at_point", { p_lat: lat, p_lon: lon }).maybeSingle();
-  return (data as { name: string } | null)?.name ?? null;
+  const hit = await serverQuery(api.intake.localityAtPoint, { lat, lon });
+  return hit?.name ?? null;
 }

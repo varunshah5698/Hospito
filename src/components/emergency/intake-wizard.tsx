@@ -9,7 +9,8 @@ import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/component
 import { EmergencyMap } from "@/components/maps/emergency-map";
 import { EMERGENCY_CATEGORIES, categoryMeta, type EmergencyCategory } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { useMutation } from "convex/react";
+import { api } from "@convex/_generated/api";
 import type { RequirementRow } from "@/lib/data/intake";
 
 type AddressHit = { label: string; short: string; lat: number; lon: number; type: string };
@@ -30,6 +31,7 @@ export function IntakeWizard({
   demo: { lat: number; lon: number; address: string; locality: string; category: EmergencyCategory; description: string; symptoms: string[] };
 }) {
   const router = useRouter();
+  const createEmergency = useMutation(api.lifecycle.createEmergency);
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,20 +64,16 @@ export function IntakeWizard({
   const [requirements, setRequirements] = useState<RequirementRow[]>([]);
   const [requirementsTouched, setRequirementsTouched] = useState(false);
 
-  // Load template when category changes
-  useEffect(() => {
-    if (!category) return;
-    setRequirements(initialRequirements[category] ?? []);
+  function chooseCategory(next: EmergencyCategory) {
+    setCategory(next);
+    setRequirements(initialRequirements[next] ?? []);
     setRequirementsTouched(false);
-  }, [category, initialRequirements]);
+  }
 
   // Debounced address search (real Nominatim via our API route)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (query.trim().length < 3) {
-      setHits([]);
-      return;
-    }
+    if (query.trim().length < 3) return;
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(async () => {
       setSearching(true);
@@ -103,9 +101,12 @@ export function IntakeWizard({
       const json = (await res.json()) as {
         ward?: { code: string; name: string } | null;
         locality?: string | null;
+        address?: string | null;
       };
       setWard(json.ward ?? null);
       setLocality(json.locality ?? null);
+      const resolved = json.address;
+      if (resolved) setAddress((prev) => (prev.trim() ? prev : resolved));
     } catch {
       setWard(null);
       setLocality(null);
@@ -113,7 +114,7 @@ export function IntakeWizard({
   }, []);
 
   function useDemoScenario() {
-    setCategory(demo.category);
+    chooseCategory(demo.category);
     setAcuity("critical");
     setAddress(demo.address);
     setLocality(demo.locality);
@@ -135,44 +136,42 @@ export function IntakeWizard({
       case 4: return true;
       default: return false;
     }
-  }, [step, category, lat, lon, locationConfirmed, requirements]);
+  }, [step, category, lat, lon, requirements]);
 
   async function submit() {
     if (!category || lat === null || lon === null) return;
     setSubmitting(true);
     setError(null);
-    const supabase = createClient();
-    const { data, error: rpcError } = await supabase.rpc("create_emergency", {
-      p_payload: {
-        category,
-        acuity,
-        lat,
-        lon,
-        address,
-        landmark,
-        locality,
-        location_source: "map_pick",
-        location_confirmed: locationConfirmed,
-        patient_age_years: ageYears ? Number(ageYears) : null,
-        patient_age_group: ageGroup,
-        patient_sex: sex,
-        description,
-        symptoms,
-        observations,
-        ambulance_requirement: ambulanceRequirement || null,
-        caller_name: callerName || null,
-        caller_phone: callerPhone || null,
-        patient_name: patientName || null,
-        requirements: requirements.map((r) => ({ key: r.key, level: r.level, min: r.min })),
-      },
-    });
-    if (rpcError) {
-      setError(rpcError.message);
+    try {
+      const result = await createEmergency({
+        payload: {
+          category,
+          acuity,
+          lat,
+          lon,
+          address,
+          landmark,
+          locality,
+          location_source: "map_pick",
+          location_confirmed: locationConfirmed,
+          patient_age_years: ageYears ? Number(ageYears) : null,
+          patient_age_group: ageGroup,
+          patient_sex: sex,
+          description,
+          symptoms,
+          observations,
+          ambulance_requirement: ambulanceRequirement || null,
+          caller_name: callerName || null,
+          caller_phone: callerPhone || null,
+          patient_name: patientName || null,
+          requirements: requirements.map((r) => ({ key: r.key, level: r.level, min: r.min })),
+        },
+      });
+      router.push(`/emergencies/${result.case_id}?created=1`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the case.");
       setSubmitting(false);
-      return;
     }
-    const result = data as { case_id: string; case_number: string };
-    router.push(`/emergencies/${result.case_id}?created=1`);
   }
 
   return (
@@ -230,7 +229,7 @@ export function IntakeWizard({
                   <button
                     key={c.key}
                     type="button"
-                    onClick={() => setCategory(c.key)}
+                    onClick={() => chooseCategory(c.key)}
                     className={cn(
                       "flex items-start gap-2.5 rounded-[var(--radius-tile)] border p-3 text-left transition-colors",
                       category === c.key
@@ -276,7 +275,10 @@ export function IntakeWizard({
                   <Input
                     id="addr"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (e.target.value.trim().length < 3) setHits([]);
+                    }}
                     placeholder="e.g. Andheri Station Road, or Hindmata Cinema"
                     className="pl-9"
                   />
@@ -429,6 +431,10 @@ export function IntakeWizard({
                       <option value="cardiac_als">Cardiac ALS</option>
                       <option value="neonatal">Neonatal</option>
                     </Select>
+                  </div>
+                  <div>
+                    <Label htmlFor="patient">Patient name (optional)</Label>
+                    <Input id="patient" value={patientName} onChange={(e) => setPatientName(e.target.value)} placeholder="Stored separately from clinical data" />
                   </div>
                   <div>
                     <Label htmlFor="caller">Caller name</Label>
