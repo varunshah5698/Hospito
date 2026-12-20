@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { getSessionUser, canDispatch } from "@/lib/auth";
+import { getSessionUser, canDispatch, homeForRole } from "@/lib/auth";
 import { getDashboardData } from "@/lib/data/dashboard";
 import { CommandCenter } from "@/components/dashboard/command-center";
 import { Skeleton } from "@/components/ui";
@@ -16,7 +16,7 @@ export const metadata = { title: "Command Center" };
 async function GuardedDashboard() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  if (!canDispatch(user.roles)) redirect("/crew");
+  if (!canDispatch(user.roles)) redirect(homeForRole(user.primaryRole));
 
   const data = await getDashboardData();
   return <CommandCenter data={data} trafficAware={Boolean(process.env.TOMTOM_API_KEY)} />;

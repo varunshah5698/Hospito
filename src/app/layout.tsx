@@ -10,6 +10,8 @@ const parkinsans = Parkinsans({
   subsets: ["latin"],
   weight: ["300", "400", "500", "600", "700"],
   display: "swap",
+  // Next.js has no metric overrides for Parkinsans and warns on every request.
+  adjustFontFallback: false,
 });
 
 // Auth cookies make every route request-time.

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { getSessionUser, canDispatch, canManageHospital } from "@/lib/auth";
+import { getSessionUser, canDispatch, canManageHospital, homeForRole } from "@/lib/auth";
 import { getAnalytics } from "@/lib/data/analytics";
 import { getWards } from "@/lib/data/cases";
 import { api } from "@convex/_generated/api";
@@ -44,7 +44,7 @@ async function Body({ searchParams }: { searchParams: Search }) {
 export default async function AnalyticsPage({ searchParams }: { searchParams: Search }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  if (!canDispatch(user.roles) && !canManageHospital(user.roles)) redirect("/crew");
+  if (!canDispatch(user.roles) && !canManageHospital(user.roles)) redirect(homeForRole(user.primaryRole));
 
   return (
     <Suspense fallback={<Skeleton className="h-[600px] w-full" />}>

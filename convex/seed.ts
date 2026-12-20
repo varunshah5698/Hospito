@@ -1,5 +1,5 @@
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
-import { internal, api } from "./_generated/api";
+import { components, internal, api } from "./_generated/api";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
@@ -815,6 +815,34 @@ export const run = internalAction({
 
     await ctx.runMutation(internal.seed.history, {});
     return { ok: true, created };
+  },
+});
+
+/** Rotate the password of the five seeded demo accounts (CLI-only, internal). */
+export const resetDemoPassword = internalAction({
+  args: { demoPassword: v.string() },
+  handler: async (ctx, { demoPassword }) => {
+    if (demoPassword.length < 10) {
+      throw new ConvexError("Demo password must be at least 10 characters");
+    }
+    const updated: string[] = [];
+    for (const account of DEMO_ACCOUNTS) {
+      const existing = await ctx.runQuery(internal.seed.findProfile, {
+        email: account.email,
+      });
+      if (!existing) continue;
+      const result = await ctx.runMutation(
+        components.authPassword.public._internal_dangerous_setPassword,
+        { userId: existing.userId, password: demoPassword, minimumLength: 10 },
+      );
+      if (!result.success) {
+        throw new ConvexError(
+          `Could not reset ${account.email}: ${JSON.stringify(result.userError)}`,
+        );
+      }
+      updated.push(account.email);
+    }
+    return { ok: true, updated };
   },
 });
 

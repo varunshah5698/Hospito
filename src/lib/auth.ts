@@ -52,7 +52,7 @@ export function homeForRole(role: AppRole | null): string {
     case "hospital_admin": return "/hospitals";
     case "hospital_emergency_team": return "/pre-alerts";
     case "family": return "/track";
-    default: return "/dashboard";
+    default: return "/public";
   }
 }
 

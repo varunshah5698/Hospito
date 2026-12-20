@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { getSessionUser, canDispatch, canManageHospital } from "@/lib/auth";
+import { getSessionUser, canDispatch, canManageHospital, homeForRole } from "@/lib/auth";
 import { getPreAlerts } from "@/lib/data/fleet";
 import { PreAlertInbox } from "@/components/prealerts/prealert-inbox";
 import { Skeleton } from "@/components/ui";
@@ -20,7 +20,7 @@ async function Body({ canRespond }: { canRespond: boolean }) {
 export default async function PreAlertsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  if (!canDispatch(user.roles) && !canManageHospital(user.roles)) redirect("/crew");
+  if (!canDispatch(user.roles) && !canManageHospital(user.roles)) redirect(homeForRole(user.primaryRole));
 
   const canRespond = canManageHospital(user.roles);
 

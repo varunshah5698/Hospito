@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, homeForRole } from "@/lib/auth";
 import { getAdminData } from "@/lib/data/admin";
 import { AdminWorkspace } from "@/components/admin/admin-workspace";
 import { Skeleton } from "@/components/ui";
@@ -20,7 +20,7 @@ async function Body() {
 export default async function AdministrationPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  if (!user.roles.includes("super_admin")) redirect("/dashboard");
+  if (!user.roles.includes("super_admin")) redirect(homeForRole(user.primaryRole));
 
   return (
     <Suspense fallback={<Skeleton className="h-[600px] w-full" />}>
