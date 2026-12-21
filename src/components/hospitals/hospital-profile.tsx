@@ -4,24 +4,62 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Activity, AlertTriangle, BedDouble, Building2, Check, Clock, History, Stethoscope, X,
+  AlertTriangle, BedDouble, Building2, Check, Clock, History, MapPin, ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, Card, CardHeader, EmptyState, Input, Label, Select, StatusPill } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, EmptyState, Input, Select } from "@/components/ui";
 import { EmergencyMap } from "@/components/maps/emergency-map";
 import { categoryMeta, PROVENANCE_META, READINESS_META } from "@/lib/domain";
-import { clockTime, cn, relativeTime } from "@/lib/utils";
+import { clockTime, relativeTime } from "@/lib/utils";
 import { useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { HospitalProfile } from "@/lib/data/hospitals";
 
 const STATUS_OPTIONS = {
-  bed: ["available", "limited", "unavailable", "unknown"],
   specialist: ["available", "on_call", "unavailable", "unknown"],
   equipment: ["operational", "limited", "unavailable", "unknown"],
   facility: ["available", "limited", "unavailable", "unknown"],
 } as const;
+
+const RECEIVING_META: Record<string, { label: string; fg: string; bg: string }> = {
+  accepting: { label: "Accepting", fg: "#1f8a5b", bg: "#e4f6ec" },
+  restricted: { label: "Restricted", fg: "#8a4b00", bg: "#fdf1dc" },
+  diverting: { label: "Diverting", fg: "#c0392b", bg: "#fdeae7" },
+  closed: { label: "Closed", fg: "#c0392b", bg: "#fdeae7" },
+  unknown: { label: "Unknown", fg: "#6b6670", bg: "#f0eef2" },
+};
+
+const RECEIVING_OPTIONS = ["accepting", "restricted", "diverting", "closed"] as const;
+
+const PURPOSE_RULES = [
+  {
+    icon: BedDouble,
+    title: "Report what is true right now",
+    body: "Update ICU and bed counts, specialists, facilities, equipment and receiving status as they change.",
+  },
+  {
+    icon: AlertTriangle,
+    title: "Unknown is never available",
+    body: "Dispatch skips hospitals whose required capability is unconfirmed or stale. A blank count is treated as not reported.",
+  },
+  {
+    icon: History,
+    title: "Every update is attributed",
+    body: "Each change is logged with your name and the previous value, and is visible to the dispatch team.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "The public view stays read-only",
+    body: "Mumbai can see your hospital's readiness on the public page — never patient identity or clinical notes.",
+  },
+];
+
+type Resource = HospitalProfile["resources"][number];
+
+function titleCase(value: string) {
+  return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
   const router = useRouter();
@@ -30,26 +68,84 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
   const updateReceivingStatus = useMutation(api.hospitalOps.updateReceivingStatus);
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
-  const [tab, setTab] = useState<"overview" | "capacity" | "incoming" | "history">("overview");
-  const [editKey, setEditKey] = useState<string | null>(null);
-  const [editMin, setEditMin] = useState<string>("");
-  const [editTotal, setEditTotal] = useState<string>("");
   const [reason, setReason] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, { available: string; total: string }>>({});
 
   const h = profile.hospital;
   const meta = READINESS_META[profile.readiness?.level ?? "unknown"] ?? READINESS_META.unknown;
+  const receiving = RECEIVING_META[h.receivingStatus] ?? RECEIVING_META.unknown;
+  const icu = profile.resources.find((r) => r.key === "icu_bed");
+  const bedsFree = profile.resources.reduce((sum, r) => sum + (r.available ?? 0), 0);
+  const specialistsAvailable = profile.specialists.filter((s) => s.status === "available").length;
+  const specialistsOnCall = profile.specialists.filter((s) => s.status === "on_call").length;
+  const facilitiesAvailable = profile.capabilities.filter((c) => c.status === "available").length;
+  const equipmentOperational = profile.equipment.filter((e) => e.status === "operational").length;
 
-  async function saveResource(key: string, available: string, total: string) {
+  const kpis = [
+    {
+      label: "ICU beds",
+      value: icu && icu.available !== null ? `${icu.available} / ${icu.total ?? "?"}` : "—",
+      hint: icu && icu.available !== null ? `available of total · reported ${relativeTime(icu.reportedAt)}` : "not reported yet",
+    },
+    { label: "Beds reported free", value: String(bedsFree), hint: `across ${profile.resources.length} bed types` },
+    {
+      label: "Specialists available",
+      value: String(specialistsAvailable),
+      hint: `${specialistsOnCall} on call · ${profile.specialists.length} specialties`,
+    },
+    {
+      label: "Facilities available",
+      value: String(facilitiesAvailable),
+      hint: `of ${profile.capabilities.length} emergency capabilities`,
+    },
+    {
+      label: "Equipment operational",
+      value: String(equipmentOperational),
+      hint: `of ${profile.equipment.length} equipment types`,
+    },
+    {
+      label: "Incoming emergencies",
+      value: String(profile.incoming.length),
+      hint: profile.incoming.length ? "expected or arrived" : "none expected",
+    },
+  ];
+
+  function draftFor(r: Resource) {
+    return (
+      drafts[r.key] ?? {
+        available: r.available === null ? "" : String(r.available),
+        total: r.total === null ? "" : String(r.total),
+      }
+    );
+  }
+
+  function updateDraft(r: Resource, patch: Partial<{ available: string; total: string }>) {
+    setDrafts((prev) => ({ ...prev, [r.key]: { ...draftFor(r), ...patch } }));
+  }
+
+  function isDirty(r: Resource) {
+    const d = draftFor(r);
+    return (
+      d.available !== (r.available === null ? "" : String(r.available)) ||
+      d.total !== (r.total === null ? "" : String(r.total))
+    );
+  }
+
+  async function saveResource(key: string, d: { available: string; total: string }) {
     setBusy(key);
     try {
       await updateResource({
         hospitalId: h.id as Id<"hospitals">,
         resourceKey: key,
-        availableCount: available === "" ? null : Number(available),
-        totalCount: total === "" ? null : Number(total),
+        availableCount: d.available === "" ? null : Number(d.available),
+        totalCount: d.total === "" ? null : Number(d.total),
       });
-      toast.success("Bed availability updated", { description: "Recorded with your name and the previous value." });
-      setEditKey(null);
+      toast.success("Bed count updated", { description: "Recorded with your name and the previous value." });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       startTransition(() => router.refresh());
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update the bed count.");
@@ -58,7 +154,7 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
     }
   }
 
-  async function saveStatus(key: string, kind: keyof typeof STATUS_OPTIONS, status: string) {
+  async function saveStatus(key: string, kind: "specialist" | "equipment" | "facility", status: string) {
     setBusy(key);
     try {
       await updateStatus({
@@ -69,7 +165,6 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
         note: reason || undefined,
       });
       toast.success("Readiness updated");
-      setEditKey(null);
       setReason("");
       startTransition(() => router.refresh());
     } catch (err) {
@@ -99,136 +194,294 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      {/* Header — same composition as the public network view */}
+      <div id="overview" className="scroll-mt-24 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link href="/hospitals" className="text-[12px] font-medium text-[var(--color-plum-400)] hover:text-[var(--color-plum)]">
-            Hospital network
-          </Link>
-          <h1 className="mt-1 text-h1 text-[var(--color-plum)]">{h.name}</h1>
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--color-plum-600)]">
+          <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-[var(--color-orange)]">
+            Hospital desk
+          </p>
+          <h1 className="text-h1 text-[var(--color-plum)]">{h.name}</h1>
+          <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-[var(--color-plum-600)]">
+            Your purpose here is simple: keep what this hospital can actually take right now honest. Update ICU and bed
+            counts, specialists, facilities, equipment and receiving status — dispatchers route emergencies using only
+            what your record confirms.
+          </p>
+          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-plum-600)]">
             <span className="inline-flex items-center gap-1">
-              <Building2 className="size-3.5" /> {h.type.replace("_", " ")}
+              <Building2 className="size-3.5" /> {titleCase(h.type)}
             </span>
-            <span>{h.locality ?? "Mumbai"}{h.wardCode ? ` · Ward ${h.wardCode}` : ""}</span>
-            <Badge fg={PROVENANCE_META[h.receivingProvenance]?.fg} bg={PROVENANCE_META[h.receivingProvenance]?.bg}>
-              {PROVENANCE_META[h.receivingProvenance]?.label ?? h.receivingProvenance}
-            </Badge>
-            <Badge fg={h.verification === "verified" ? "#1f8a5b" : "#8a4b00"} bg={h.verification === "verified" ? "#e4f6ec" : "#fdf1dc"}>
-              {h.verification}
-            </Badge>
-          </p>
-        </div>
-        <div className="text-right">
-          <StatusPill label={meta.label} fg={meta.fg} bg={meta.bg} />
-          <p className="mt-1 text-[11px] text-[var(--color-plum-400)]">
-            data quality: {profile.readiness?.confidence ?? "unknown"} · threshold {h.freshnessMinutes} min
-          </p>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric icon={<Activity className="size-4" />} label="Readiness" value={meta.label} sub={meta.description} />
-        <Metric
-          icon={<BedDouble className="size-4" />}
-          label="ICU beds"
-          value={
-            profile.resources.find((r) => r.key === "icu_bed")?.available === null ||
-            profile.resources.find((r) => r.key === "icu_bed") === undefined
-              ? "Unknown"
-              : `${profile.resources.find((r) => r.key === "icu_bed")?.available} / ${profile.resources.find((r) => r.key === "icu_bed")?.total ?? "?"}`
-          }
-          sub={`reported ${relativeTime(profile.resources.find((r) => r.key === "icu_bed")?.reportedAt)}`}
-        />
-        <Metric
-          icon={<Stethoscope className="size-4" />}
-          label="Specialists available"
-          value={String(profile.specialists.filter((s) => s.status === "available").length)}
-          sub={`${profile.specialists.filter((s) => s.status === "on_call").length} on call`}
-        />
-        <Metric
-          icon={<Clock className="size-4" />}
-          label="Incoming"
-          value={String(profile.incoming.length)}
-          sub={profile.incoming.length ? "expected or arrived" : "none expected"}
-        />
-      </div>
-
-      <div className="flex flex-wrap gap-1.5 border-b border-[var(--color-hairline)] pb-2">
-        {[
-          { key: "overview", label: "Overview", icon: Building2 },
-          { key: "capacity", label: "Capacity & specialists", icon: BedDouble },
-          { key: "incoming", label: "Incoming emergencies", icon: Activity },
-          { key: "history", label: "Readiness history", icon: History },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key as typeof tab)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-medium",
-                tab === t.key ? "bg-[var(--color-plum)] text-white" : "text-[var(--color-plum-600)] hover:bg-[var(--color-lavender-soft)]",
-              )}
+            <span>
+              {h.locality ?? "Mumbai"}
+              {h.wardCode ? ` · Ward ${h.wardCode}` : ""}
+            </span>
+            <Badge
+              fg={h.verification === "verified" ? "#1f8a5b" : "#8a4b00"}
+              bg={h.verification === "verified" ? "#e4f6ec" : "#fdf1dc"}
             >
-              <Icon className="size-3.5" /> {t.label}
-            </button>
-          );
-        })}
+              {h.verification === "verified" ? "Verified record" : "Unverified record"}
+            </Badge>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge fg={receiving.fg} bg={receiving.bg} dot>
+            Receiving · {receiving.label}
+          </Badge>
+          <Badge fg={meta.fg} bg={meta.bg} dot>
+            Readiness · {meta.label}
+          </Badge>
+        </div>
       </div>
 
-      {tab === "overview" && (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-          <Card>
-            <CardHeader title="Readiness against the general template" subtitle="Per-emergency readiness is computed at match time" />
-            <div className="px-4 pb-4">
-              {!profile.readiness || profile.readiness.items.length === 0 ? (
-                <EmptyState
-                  title="No capability data reported"
-                  description="This hospital has not reported facilities, beds or specialists. Unknown is not treated as available."
-                  icon={<AlertTriangle className="size-6" />}
-                />
-              ) : (
-                <ul className="space-y-1">
-                  {profile.readiness.items.map((it) => (
-                    <li key={it.key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1.5 odd:bg-[var(--color-canvas)]">
-                      <span className="text-[12px] text-[var(--color-plum-800)]">{it.key.replace(/_/g, " ")}</span>
-                      <span className="flex items-center gap-1.5">
-                        <Badge fg={PROVENANCE_META[it.provenance]?.fg} bg={PROVENANCE_META[it.provenance]?.bg}>
-                          {PROVENANCE_META[it.provenance]?.label ?? it.provenance}
-                        </Badge>
-                        <span
-                          className={cn(
-                            "rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
-                            it.verdict === "met" && "bg-[var(--color-ready-soft)] text-[var(--color-ready)]",
-                            it.verdict === "not_met" && "bg-[var(--color-unavailable-soft)] text-[var(--color-unavailable)]",
-                            (it.verdict === "unknown" || it.verdict === "stale") && "bg-[var(--color-unknown-soft)] text-[var(--color-unknown)]",
-                          )}
-                        >
-                          {it.verdict.replace("_", " ")}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+      {/* KPIs */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+        {kpis.map((k) => (
+          <Card key={k.label} className="p-4">
+            <p className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[var(--color-plum-400)]">
+              {k.label}
+            </p>
+            <p className="text-metric mt-2 text-[var(--color-plum)]">{k.value}</p>
+            <p className="mt-2 text-[11px] leading-snug text-[var(--color-plum-400)]">{k.hint}</p>
+          </Card>
+        ))}
+      </div>
+
+      {/* Capacity desk + incoming */}
+      <div id="capacity" className="scroll-mt-24 grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <Card className="p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--color-plum)]">
+                  Receiving status
+                </h2>
+                <p className="mt-0.5 text-[12.5px] leading-snug text-[var(--color-plum-600)]">
+                  What dispatch sees first. Every change is logged with your name and the previous value.
+                </p>
+              </div>
+              <div className="text-right">
+                <Badge fg={receiving.fg} bg={receiving.bg} dot>
+                  {receiving.label}
+                </Badge>
+                <p className="mt-1 text-[10.5px] text-[var(--color-plum-400)]">
+                  updated {relativeTime(h.receivingUpdatedAt)}
+                </p>
+              </div>
             </div>
+            {profile.canEdit ? (
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label
+                    htmlFor="note"
+                    className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[var(--color-plum-400)]"
+                  >
+                    Note (optional)
+                  </label>
+                  <Input
+                    id="note"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="e.g. ICU full, diverting trauma"
+                    className="h-10 py-0"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {RECEIVING_OPTIONS.map((s) => (
+                    <Button
+                      key={s}
+                      size="sm"
+                      variant={h.receivingStatus === s ? "primary" : "secondary"}
+                      onClick={() => setReceiving(s)}
+                      loading={busy === "receiving"}
+                      className="capitalize"
+                    >
+                      {s}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 rounded-xl bg-[var(--color-canvas)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--color-plum-600)]">
+                {h.receivingNote ? `Note: ${h.receivingNote}` : "Read-only view — hospital staff can change this status."}
+              </p>
+            )}
           </Card>
 
-          <div className="space-y-3">
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Bed & ICU availability"
+              subtitle="Counts are what your hospital reports — dispatch treats unreported beds as unknown, never available."
+              action={
+                <Badge
+                  fg={profile.canEdit ? "#1f8a5b" : "#6b6670"}
+                  bg={profile.canEdit ? "#e4f6ec" : "#f0eef2"}
+                  dot
+                >
+                  {profile.canEdit ? "Update access" : "Read-only"}
+                </Badge>
+              }
+            />
+            <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)]">
+              {profile.resources.map((r) => {
+                const d = draftFor(r);
+                const dirty = isDirty(r);
+                const prov = PROVENANCE_META[r.provenance];
+                return (
+                  <li
+                    key={r.key}
+                    className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[var(--color-lavender-soft)] text-[var(--color-plum)]">
+                        <BedDouble className="size-4" strokeWidth={1.9} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-semibold text-[var(--color-plum)]">{r.label}</p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-[var(--color-plum-400)]">
+                          <span>
+                            {r.available === null ? "Not reported" : `${r.available} available of ${r.total ?? "?"}`}
+                          </span>
+                          <span>· {relativeTime(r.reportedAt)} ·</span>
+                          <Badge fg={prov?.fg} bg={prov?.bg} className="px-1.5 py-0.5 text-[9.5px]">
+                            {prov?.label ?? r.provenance}
+                          </Badge>
+                        </p>
+                      </div>
+                    </div>
+                    {profile.canEdit ? (
+                      <div className="flex flex-wrap items-end gap-2 sm:justify-end">
+                        <div>
+                          <label
+                            htmlFor={`avail-${r.key}`}
+                            className="mb-1 block text-[9.5px] font-semibold uppercase tracking-[0.09em] text-[var(--color-plum-400)]"
+                          >
+                            Available
+                          </label>
+                          <Input
+                            id={`avail-${r.key}`}
+                            type="number"
+                            min={0}
+                            inputMode="numeric"
+                            value={d.available}
+                            onChange={(e) => updateDraft(r, { available: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && dirty) void saveResource(r.key, d);
+                            }}
+                            className="h-10 w-20 px-2 py-0 text-center text-[14px] font-semibold tnum"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`total-${r.key}`}
+                            className="mb-1 block text-[9.5px] font-semibold uppercase tracking-[0.09em] text-[var(--color-plum-400)]"
+                          >
+                            Total
+                          </label>
+                          <Input
+                            id={`total-${r.key}`}
+                            type="number"
+                            min={0}
+                            inputMode="numeric"
+                            value={d.total}
+                            onChange={(e) => updateDraft(r, { total: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && dirty) void saveResource(r.key, d);
+                            }}
+                            className="h-10 w-20 px-2 py-0 text-center text-[14px] font-semibold tnum"
+                          />
+                        </div>
+                        <Button
+                          size="sm"
+                          onClick={() => saveResource(r.key, d)}
+                          loading={busy === r.key}
+                          disabled={!dirty}
+                          aria-label={`Save ${r.label}`}
+                        >
+                          {busy !== r.key && <Check className="size-3.5" />} Save
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="text-[14px] font-semibold tabular-nums text-[var(--color-plum)]">
+                        {r.available ?? "—"}{" "}
+                        <span className="text-[11px] font-normal text-[var(--color-plum-400)]">/ {r.total ?? "—"}</span>
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="border-t border-[var(--color-hairline)] px-5 py-3 text-[10.5px] leading-relaxed text-[var(--color-plum-400)]">
+              Leave a field blank to mark it not reported. Available cannot exceed total. Saved counts replace the
+              simulated value with a named manual entry and are visible to dispatch immediately.
+            </p>
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          <Card>
+            <CardHeader
+              title="Incoming emergencies"
+              subtitle={
+                profile.incoming.length
+                  ? `${profile.incoming.length} expected or arrived`
+                  : "Cases routed to this hospital"
+              }
+              action={<Badge fg="#8a4b00" bg="#fdf1dc">Simulated</Badge>}
+            />
+            {profile.incoming.length === 0 ? (
+              <EmptyState
+                title="No incoming patients"
+                description="Cases appear here once a dispatcher approves this hospital as the destination."
+              />
+            ) : (
+              <ul className="divide-y divide-[var(--color-hairline)] px-5 pb-4">
+                {profile.incoming.map((i) => (
+                  <li key={i.caseId} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link
+                        href={`/emergencies/${i.caseId}`}
+                        className="font-mono text-[10.5px] text-[var(--color-plum-400)] hover:text-[var(--color-plum)] hover:underline"
+                      >
+                        {i.caseNumber}
+                      </Link>
+                      <span className="rounded-full bg-[var(--color-plum)]/[0.06] px-2 py-0.5 text-[9px] font-bold tracking-[0.06em] text-[var(--color-plum)]">
+                        pre-alert · {(i.preAlertStatus ?? "not sent").toLowerCase()}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[13px] font-semibold text-[var(--color-plum)]">
+                      {categoryMeta(i.category).label}
+                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
+                      <span className="text-[var(--color-plum-400)]">{titleCase(i.status)}</span>
+                      <span className="flex items-center gap-1 font-semibold text-[var(--color-plum)]">
+                        <Clock className="size-3" /> {i.etaAt ? clockTime(i.etaAt) : "—"}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Location & data provenance"
+              subtitle="Where this hospital is and where the record comes from"
+              action={<Badge fg="#68409e" bg="#efe9f7">OpenStreetMap</Badge>}
+            />
             <EmergencyMap
-              className="h-[300px] w-full"
+              className="h-[200px] w-full rounded-none border-0 border-t border-[var(--color-hairline)]"
               center={h.lat !== null && h.lon !== null ? [h.lon, h.lat] : undefined}
               zoom={15}
               markers={
                 h.lat !== null && h.lon !== null
-                  ? [{ id: h.id, lat: h.lat, lon: h.lon, kind: "hospital", label: h.shortName ?? h.name, color: meta.fg }]
+                  ? [{ id: h.id, lat: h.lat, lon: h.lon, kind: "hospital", label: h.shortName ?? h.name, color: receiving.fg }]
                   : []
               }
             />
-            <Card className="p-4">
-              <p className="text-[12.5px] font-semibold text-[var(--color-plum)]">Data provenance</p>
-              <dl className="mt-2 space-y-1 text-[11.5px]">
-                <Row k="Feed type" v={h.feedType.replace("_", " ")} />
+            <div className="border-t border-[var(--color-hairline)] px-5 py-4">
+              <dl className="space-y-1 text-[11.5px]">
+                {h.address ? <Row k="Address" v={h.address} /> : null}
+                <Row k="Feed type" v={h.feedType.replace(/_/g, " ")} />
                 <Row k="Feed state" v={h.simFeedState} />
                 <Row k="Source" v={h.sourceName ?? "—"} />
                 <Row k="Source ref" v={h.sourceRef ?? "—"} />
@@ -236,277 +489,209 @@ export function HospitalProfileView({ profile }: { profile: HospitalProfile }) {
                 <Row k="Receiving updated" v={relativeTime(h.receivingUpdatedAt)} />
               </dl>
               <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--color-plum-400)]">
-                Hospital names and coordinates are real OpenStreetMap data. Capacity, specialist and equipment values
-                are simulated for this demonstration.
+                Hospital name and coordinates are real OpenStreetMap data. Capacity, specialist and equipment values are
+                simulated for this demonstration unless you update them.
               </p>
-            </Card>
-          </div>
+            </div>
+          </Card>
         </div>
-      )}
+      </div>
 
-      {tab === "capacity" && (
-        <div className="space-y-4">
-          {profile.canEdit && (
-            <Card className="p-4">
-              <p className="text-[12.5px] font-semibold text-[var(--color-plum)]">Report receiving status</p>
-              <p className="mt-0.5 text-[11px] text-[var(--color-plum-400)]">
-                This is what dispatch sees. Every change is logged with your name and the previous value.
-              </p>
-              <div className="mt-2 flex flex-wrap items-end gap-2">
-                <div className="min-w-[180px] flex-1">
-                  <Label htmlFor="note">Note (optional)</Label>
-                  <Input id="note" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. ICU full, diverting trauma" />
-                </div>
-                {["accepting", "restricted", "diverting", "closed"].map((s) => (
-                  <Button
-                    key={s}
-                    size="sm"
-                    variant={h.receivingStatus === s ? "primary" : "secondary"}
-                    onClick={() => setReceiving(s)}
-                    loading={busy === "receiving"}
-                  >
-                    {s}
-                  </Button>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardHeader title="Beds" subtitle="Counts are what the hospital reports, not a live integration" />
-              <div className="space-y-1.5 px-4 pb-4">
-                {profile.resources.map((r) => (
-                  <div key={r.key} className="rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[12.5px] font-semibold text-[var(--color-plum)]">{r.label}</p>
-                        <p className="text-[11px] text-[var(--color-plum-600)]">
-                          {r.available === null ? "Not reported" : `${r.available} available of ${r.total ?? "?"}`} ·{" "}
-                          {relativeTime(r.reportedAt)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Badge fg={PROVENANCE_META[r.provenance]?.fg} bg={PROVENANCE_META[r.provenance]?.bg}>
-                          {PROVENANCE_META[r.provenance]?.label ?? r.provenance}
-                        </Badge>
-                        {profile.canEdit && (
-                          <Button size="sm" variant="ghost" onClick={() => { setEditKey(r.key); setEditMin(String(r.available ?? "")); setEditTotal(String(r.total ?? "")); }}>
-                            Update
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                    {editKey === r.key && (
-                      <div className="mt-2 flex flex-wrap items-end gap-2 border-t border-[var(--color-hairline)] pt-2">
-                        <div className="w-24">
-                          <Label htmlFor={`avail-${r.key}`}>Available</Label>
-                          <Input id={`avail-${r.key}`} type="number" min={0} value={editMin} onChange={(e) => setEditMin(e.target.value)} />
-                        </div>
-                        <div className="w-24">
-                          <Label htmlFor={`total-${r.key}`}>Total</Label>
-                          <Input id={`total-${r.key}`} type="number" min={0} value={editTotal} onChange={(e) => setEditTotal(e.target.value)} />
-                        </div>
-                        <Button size="sm" onClick={() => saveResource(r.key, editMin, editTotal)} loading={busy === r.key}>
-                          <Check className="size-3.5" /> Save
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditKey(null)}>
-                          <X className="size-3.5" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader title="Specialists" subtitle="Duty status as reported by the hospital" />
-              <div className="space-y-1.5 px-4 pb-4">
-                {profile.specialists.map((s) => (
-                  <div key={s.key} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                    <div>
-                      <p className="text-[12.5px] font-semibold text-[var(--color-plum)]">{s.label}</p>
-                      <p className="text-[11px] text-[var(--color-plum-600)]">
-                        {s.status.replace("_", " ")} · {relativeTime(s.reportedAt)}
-                      </p>
-                    </div>
-                    {profile.canEdit ? (
-                      <Select
-                        value={s.status}
-                        onChange={(e) => saveStatus(s.key, "specialist", e.target.value)}
-                        className="w-auto py-1 text-[11.5px]"
-                        aria-label={`${s.label} status`}
-                      >
-                        {STATUS_OPTIONS.specialist.map((o) => (
-                          <option key={o} value={o}>{o.replace("_", " ")}</option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Badge fg={PROVENANCE_META[s.provenance]?.fg} bg={PROVENANCE_META[s.provenance]?.bg}>
-                        {PROVENANCE_META[s.provenance]?.label ?? s.provenance}
-                      </Badge>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader title="Facilities" subtitle="Emergency capabilities" />
-              <div className="space-y-1.5 px-4 pb-4">
-                {profile.capabilities.map((c) => (
-                  <div key={c.key} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                    <p className="text-[12.5px] font-medium text-[var(--color-plum)]">{c.label}</p>
-                    {profile.canEdit ? (
-                      <Select
-                        value={c.status}
-                        onChange={(e) => saveStatus(c.key, "facility", e.target.value)}
-                        className="w-auto py-1 text-[11.5px]"
-                        aria-label={`${c.label} status`}
-                      >
-                        {STATUS_OPTIONS.facility.map((o) => (
-                          <option key={o} value={o}>{o}</option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Badge fg={PROVENANCE_META[c.provenance]?.fg} bg={PROVENANCE_META[c.provenance]?.bg}>
-                        {c.status} · {PROVENANCE_META[c.provenance]?.label ?? c.provenance}
-                      </Badge>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader title="Equipment" subtitle="Operational status" />
-              <div className="space-y-1.5 px-4 pb-4">
-                {profile.equipment.map((e) => (
-                  <div key={e.key} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                    <div>
-                      <p className="text-[12.5px] font-medium text-[var(--color-plum)]">{e.label}</p>
-                      <p className="text-[11px] text-[var(--color-plum-600)]">{e.available ?? "?"} available</p>
-                    </div>
-                    {profile.canEdit ? (
-                      <Select
-                        value={e.status}
-                        onChange={(ev) => saveStatus(e.key, "equipment", ev.target.value)}
-                        className="w-auto py-1 text-[11.5px]"
-                        aria-label={`${e.label} status`}
-                      >
-                        {STATUS_OPTIONS.equipment.map((o) => (
-                          <option key={o} value={o}>{o}</option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Badge fg={PROVENANCE_META[e.provenance]?.fg} bg={PROVENANCE_META[e.provenance]?.bg}>
-                        {e.status} · {PROVENANCE_META[e.provenance]?.label ?? e.provenance}
-                      </Badge>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {tab === "incoming" && (
+      {/* Specialists, facilities, equipment */}
+      <div id="capabilities" className="scroll-mt-24 grid gap-4 lg:grid-cols-3">
         <Card>
-          <CardHeader title="Incoming emergencies" subtitle="Cases routed to this hospital" />
-          <div className="px-4 pb-4">
-            {profile.incoming.length === 0 ? (
-              <EmptyState title="No incoming patients" description="Cases appear here once a dispatcher approves this hospital as the destination." />
-            ) : (
-              <ul className="space-y-1.5">
-                {profile.incoming.map((i) => (
-                  <li key={i.caseId} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                    <div>
-                      <Link href={`/emergencies/${i.caseId}`} className="font-mono text-[12px] font-semibold text-[var(--color-plum)] hover:underline">
-                        {i.caseNumber}
-                      </Link>
-                      <p className="text-[11px] text-[var(--color-plum-600)]">
-                        {categoryMeta(i.category).label} · {i.status} · ETA {clockTime(i.etaAt)}
-                      </p>
-                    </div>
-                    <Badge fg="var(--color-plum)" bg="var(--color-lavender-soft)">
-                      pre-alert {i.preAlertStatus ?? "not sent"}
+          <CardHeader
+            title="Specialists on duty"
+            subtitle="Duty status as reported by your hospital"
+            action={<Badge fg="#1f8a5b" bg="#e4f6ec">{specialistsAvailable} available</Badge>}
+          />
+          <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)] px-5 pb-2">
+            {profile.specialists.map((s) => (
+              <li key={s.key} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[12.5px] font-medium text-[var(--color-plum)]">{s.label}</p>
+                  <p className="text-[10.5px] text-[var(--color-plum-400)]">reported {relativeTime(s.reportedAt)}</p>
+                </div>
+                {profile.canEdit ? (
+                  <Select
+                    value={s.status}
+                    onChange={(e) => saveStatus(s.key, "specialist", e.target.value)}
+                    className="w-auto shrink-0 py-1 text-[11.5px]"
+                    aria-label={`${s.label} status`}
+                  >
+                    {STATUS_OPTIONS.specialist.map((o) => (
+                      <option key={o} value={o}>
+                        {o.replace("_", " ")}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Badge fg={PROVENANCE_META[s.provenance]?.fg} bg={PROVENANCE_META[s.provenance]?.bg}>
+                    {s.status.replace("_", " ")} · {PROVENANCE_META[s.provenance]?.label ?? s.provenance}
+                  </Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Facilities"
+            subtitle="Emergency capabilities offered right now"
+            action={<Badge fg="#1f8a5b" bg="#e4f6ec">{facilitiesAvailable} available</Badge>}
+          />
+          <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)] px-5 pb-2">
+            {profile.capabilities.map((c) => (
+              <li key={c.key} className="flex items-center justify-between gap-3 py-2.5">
+                <p className="min-w-0 truncate text-[12.5px] font-medium text-[var(--color-plum)]">{c.label}</p>
+                {profile.canEdit ? (
+                  <Select
+                    value={c.status}
+                    onChange={(e) => saveStatus(c.key, "facility", e.target.value)}
+                    className="w-auto shrink-0 py-1 text-[11.5px]"
+                    aria-label={`${c.label} status`}
+                  >
+                    {STATUS_OPTIONS.facility.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Badge fg={PROVENANCE_META[c.provenance]?.fg} bg={PROVENANCE_META[c.provenance]?.bg}>
+                    {c.status} · {PROVENANCE_META[c.provenance]?.label ?? c.provenance}
+                  </Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Equipment"
+            subtitle="Operational status of equipment you report"
+            action={<Badge fg="#1f8a5b" bg="#e4f6ec">{equipmentOperational} operational</Badge>}
+          />
+          <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)] px-5 pb-2">
+            {profile.equipment.map((e) => (
+              <li key={e.key} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[12.5px] font-medium text-[var(--color-plum)]">{e.label}</p>
+                  <p className="text-[10.5px] text-[var(--color-plum-400)]">
+                    {e.available ?? "?"} available · reported {relativeTime(e.reportedAt)}
+                  </p>
+                </div>
+                {profile.canEdit ? (
+                  <Select
+                    value={e.status}
+                    onChange={(ev) => saveStatus(e.key, "equipment", ev.target.value)}
+                    className="w-auto shrink-0 py-1 text-[11.5px]"
+                    aria-label={`${e.label} status`}
+                  >
+                    {STATUS_OPTIONS.equipment.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Badge fg={PROVENANCE_META[e.provenance]?.fg} bg={PROVENANCE_META[e.provenance]?.bg}>
+                    {e.status} · {PROVENANCE_META[e.provenance]?.label ?? e.provenance}
+                  </Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      {/* History, snapshots and purpose */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card id="history" className="scroll-mt-24">
+          <CardHeader title="Change log" subtitle="Who changed what, when, and from what value" />
+          {profile.history.length === 0 ? (
+            <EmptyState title="No changes recorded" description="Updates to capacity and specialists will appear here." />
+          ) : (
+            <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)] px-5">
+              {profile.history.map((e) => (
+                <li key={e.id} className="py-3 last:pb-4">
+                  <p className="text-[12px] font-semibold text-[var(--color-plum)]">
+                    {e.itemKey.replace(/_/g, " ")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--color-plum-600)]">
+                    {clockTime(e.changedAt)} · {e.changedBy ?? "system"} · {e.reason ? e.reason.replace(/_/g, " ") : "update"}
+                  </p>
+                  <p className="mt-0.5 break-all font-mono text-[10px] text-[var(--color-plum-400)]">
+                    {JSON.stringify(e.oldValue)} → {JSON.stringify(e.newValue)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card id="snapshots" className="scroll-mt-24">
+          <CardHeader title="Readiness snapshots" subtitle="Last 24 hourly captures" />
+          {profile.snapshots.length === 0 ? (
+            <EmptyState title="No snapshots" description="Snapshots are captured hourly." />
+          ) : (
+            <ul className="divide-y divide-[var(--color-hairline)] border-t border-[var(--color-hairline)] px-5">
+              {profile.snapshots.map((s) => {
+                const m = READINESS_META[s.level] ?? READINESS_META.unknown;
+                return (
+                  <li key={s.capturedAt} className="flex items-center justify-between gap-2 py-2.5">
+                    <span className="text-[11.5px] tnum text-[var(--color-plum-600)]">{clockTime(s.capturedAt)}</span>
+                    <span className="text-[11.5px] text-[var(--color-plum-800)]">
+                      ICU {s.icuAvailable ?? "?"} · {s.specialists ?? "?"} specialists
+                    </span>
+                    <Badge fg={m.fg} bg={m.bg}>
+                      {m.label}
                     </Badge>
                   </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                );
+              })}
+            </ul>
+          )}
         </Card>
-      )}
 
-      {tab === "history" && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Card>
-            <CardHeader title="Change log" subtitle="Who changed what, when, and from what value" />
-            <div className="px-4 pb-4">
-              {profile.history.length === 0 ? (
-                <EmptyState title="No changes recorded" description="Updates to capacity and specialists will appear here." />
-              ) : (
-                <ul className="space-y-1.5">
-                  {profile.history.map((e) => (
-                    <li key={e.id} className="rounded-[var(--radius-tile)] border border-[var(--color-hairline)] px-3 py-2">
-                      <p className="text-[12px] font-medium text-[var(--color-plum)]">
-                        {e.itemKey.replace(/_/g, " ")} <span className="text-[var(--color-plum-400)]">· {e.table.replace("hospital_", "")}</span>
-                      </p>
-                      <p className="text-[11px] text-[var(--color-plum-600)]">
-                        {clockTime(e.changedAt)} · {e.changedBy ?? "system"} · {e.reason ?? "update"}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[10px] text-[var(--color-plum-400)]">
-                        {JSON.stringify(e.oldValue)} → {JSON.stringify(e.newValue)}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </Card>
+        <Card id="purpose" className="scroll-mt-24">
+          <CardHeader title="How this desk works" subtitle="Purpose & ground rules" />
+          <ul className="space-y-3 px-5 pb-5">
+            {PURPOSE_RULES.map((rule) => (
+              <li key={rule.title} className="flex items-start gap-3">
+                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--color-lavender-soft)] text-[var(--color-plum)]">
+                  <rule.icon className="size-4" strokeWidth={1.9} />
+                </span>
+                <div>
+                  <p className="text-[12px] font-semibold text-[var(--color-plum)]">{rule.title}</p>
+                  <p className="text-[11px] leading-snug text-[var(--color-plum-600)]">{rule.body}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
 
-          <Card>
-            <CardHeader title="Readiness snapshots" subtitle="Last 24 hourly captures" />
-            <div className="px-4 pb-4">
-              {profile.snapshots.length === 0 ? (
-                <EmptyState title="No snapshots" description="Snapshots are captured hourly." />
-              ) : (
-                <ul className="space-y-1">
-                  {profile.snapshots.map((s) => (
-                    <li key={s.capturedAt} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 odd:bg-[var(--color-canvas)]">
-                      <span className="text-[11.5px] tnum text-[var(--color-plum-600)]">{clockTime(s.capturedAt)}</span>
-                      <span className="text-[11.5px] text-[var(--color-plum-800)]">
-                        ICU {s.icuAvailable ?? "?"} · {s.specialists ?? "?"} specialists
-                      </span>
-                      <Badge fg={(READINESS_META[s.level] ?? READINESS_META.unknown).fg} bg={(READINESS_META[s.level] ?? READINESS_META.unknown).bg}>
-                        {(READINESS_META[s.level] ?? READINESS_META.unknown).label}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </Card>
-        </div>
-      )}
+      {/* Provenance strip — mirrors the public view footer bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-[var(--color-hairline)] bg-white px-4 py-3">
+        <p className="flex items-center gap-2 text-[11px] text-[var(--color-plum-600)]">
+          <MapPin className="size-3.5 text-[var(--color-orange)]" />
+          {h.address ? `${h.address} · ` : ""}Hospital name & location © OpenStreetMap contributors
+        </p>
+        <span className="flex items-center gap-1.5 text-[10.5px] text-[var(--color-plum-400)]">
+          <Clock className="size-3.5" /> Changes reach dispatch matching as soon as you save
+        </span>
+      </div>
+
+      <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-4 text-[10.5px] text-[var(--color-plum-400)]">
+        <p>Hospito · Mumbai emergency network · hospital desk</p>
+        <p>Simulated demonstration capacity · updates are logged · not a clinical decision-support device</p>
+      </footer>
 
       {pending && <p className="text-[11px] text-[var(--color-plum-400)]">Refreshing…</p>}
     </div>
-  );
-}
-
-function Metric({ icon, label, value, sub }: { icon: React.ReactNode; label: string; value: string; sub: string }) {
-  return (
-    <Card className="p-3.5">
-      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--color-plum-400)]">
-        {icon} {label}
-      </p>
-      <p className="mt-1 text-[20px] font-semibold tnum text-[var(--color-plum)]">{value}</p>
-      <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--color-plum-600)]">{sub}</p>
-    </Card>
   );
 }
 

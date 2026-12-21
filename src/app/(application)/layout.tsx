@@ -6,6 +6,7 @@ import { getSessionUser } from "@/lib/auth";
 import { api } from "@convex/_generated/api";
 import { serverQuery } from "@/lib/convex/server";
 import { AppShell } from "@/components/layout/app-shell";
+import { HospitalShell } from "@/components/layout/hospital-shell";
 
 
 // Authenticated, per-request screen: blocking is correct here.
@@ -24,17 +25,25 @@ async function Shell({ children }: { children: React.ReactNode }) {
     pendingCount = await serverQuery(api.users.pendingPreAlerts, {});
   }
 
+  const shellUser = {
+    fullName: user.fullName,
+    email: user.email,
+    roles: user.roles,
+    primaryRole: user.primaryRole,
+    isDemo: user.isDemo,
+  };
+  const isHospitalDesk = user.primaryRole === "hospital_admin" || user.primaryRole === "hospital_emergency_team";
+
+  if (isHospitalDesk) {
+    return (
+      <HospitalShell user={shellUser} hospitalId={user.hospitalIds[0] ?? null} pendingCount={pendingCount}>
+        {children}
+      </HospitalShell>
+    );
+  }
+
   return (
-    <AppShell
-      user={{
-        fullName: user.fullName,
-        email: user.email,
-        roles: user.roles,
-        primaryRole: user.primaryRole,
-        isDemo: user.isDemo,
-      }}
-      pendingCount={pendingCount}
-    >
+    <AppShell user={shellUser} pendingCount={pendingCount}>
       {children}
     </AppShell>
   );
